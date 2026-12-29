@@ -147,6 +147,30 @@
   $('sidebarSearchBtn').onclick = triggerQuickSearch;
   $('searchBtn').onclick = triggerQuickSearch;
 
+  let openGroupName = null;
+
+  function hasEpisodeGroups() {
+    return episodes.some((ep) => Boolean(ep.group && String(ep.group).trim()));
+  }
+
+  function getEpisodeGroup(ep) {
+    return (ep && ep.group && String(ep.group).trim()) || 'General';
+  }
+
+  function updateLibraryBreadcrumb(ep) {
+    $('crumbRoot').textContent = 'Library';
+    const groupName = ep && ep.group ? String(ep.group).trim() : '';
+    if (groupName) {
+      $('crumbGroup').textContent = groupName;
+      $('crumbGroup').hidden = false;
+      $('crumbGroupSep').hidden = false;
+    } else {
+      $('crumbGroup').hidden = true;
+      $('crumbGroupSep').hidden = true;
+    }
+    $('crumb').textContent = ep ? ep.title || ep.name : '';
+  }
+
   // ---------------- Workspace Switching ----------------
   function setWorkspace(next) {
     workspace = next;
@@ -166,13 +190,13 @@
       $('searchBox').hidden = true;
       hideSelectionPopover();
       $('crumbRoot').textContent = 'Notes';
+      $('crumbGroup').hidden = true;
+      $('crumbGroupSep').hidden = true;
       renderNotesSidebar();
       renderNotesView();
       window.scrollTo(0, 0);
     } else {
-      const ep = episodes[currentEpisodeIdx];
-      $('crumbRoot').textContent = 'Library';
-      $('crumb').textContent = ep ? ep.title || ep.name : '';
+      updateLibraryBreadcrumb(episodes[currentEpisodeIdx]);
     }
     closeMobileNav();
   }
@@ -180,7 +204,7 @@
   $('navLibrary').onclick = () => setWorkspace('library');
   $('navNotes').onclick = () => setWorkspace('notes');
 
-  // ---------------- Library Episode List (Oculis single-line rows) ----------------
+  // ---------------- Library Episode Tree (2-level Group -> Episodes) ----------------
   function renderEpisodesNav() {
     const nav = $('episodes');
     nav.replaceChildren();
@@ -188,28 +212,102 @@
     store.getNotes().forEach((n) => {
       notesByEp.set(n.episodeId, (notesByEp.get(n.episodeId) || 0) + 1);
     });
-    episodes.forEach((ep, i) => {
-      const btn = el('button');
-      if (i === currentEpisodeIdx) btn.classList.add('active');
-      const displayName = ep.title || ep.name;
-      btn.title = displayName + ' · ' + fmt(ep.duration);
+
+    if (!hasEpisodeGroups()) {
+      episodes.forEach((ep, i) => {
+        const btn = el('button');
+        if (i === currentEpisodeIdx) btn.classList.add('active');
+        const displayName = ep.title || ep.name;
+        btn.title = displayName + ' · ' + fmt(ep.duration);
+
+        const ico = el('span', 'nav-ico');
+        ico.append(Icons.el('headphones', 15));
+        btn.append(ico, el('span', 'ep-title', displayName));
+
+        const count = notesByEp.get(ep.id) || 0;
+        if (count > 0) {
+          const badge = el('span', 'quiet-count', String(count));
+          badge.title = count + (count === 1 ? ' note' : ' notes');
+          btn.append(badge);
+        }
+
+        btn.addEventListener('click', () => {
+          setWorkspace('library');
+          selectEpisode(i, false);
+        });
+        nav.append(btn);
+      });
+      return;
+    }
+
+    // Group episodes while preserving order of first appearance
+    const groups = [];
+    const groupMap = new Map();
+    episodes.forEach((ep, idx) => {
+      const gName = getEpisodeGroup(ep);
+      if (!groupMap.has(gName)) {
+        const entry = { name: gName, items: [] };
+        groupMap.set(gName, entry);
+        groups.push(entry);
+      }
+      groupMap.get(gName).items.push({ ep, idx });
+    });
+
+    if (openGroupName === null && episodes[currentEpisodeIdx]) {
+      openGroupName = getEpisodeGroup(episodes[currentEpisodeIdx]);
+    }
+
+    groups.forEach((group) => {
+      const isOpen = openGroupName === group.name;
+      const wrap = el('div', 'tree-group' + (isOpen ? ' is-open' : ''));
+
+      const parentBtn = el('button', 'tree-parent');
+      parentBtn.type = 'button';
+      parentBtn.setAttribute('aria-expanded', String(isOpen));
+      parentBtn.title = group.name + ' (' + group.items.length + ')';
 
       const ico = el('span', 'nav-ico');
-      ico.append(Icons.el('headphones', 15));
-      btn.append(ico, el('span', 'ep-title', displayName));
+      ico.append(Icons.el('collection', 15));
+      parentBtn.append(
+        ico,
+        el('span', 'ep-title', group.name),
+        el('span', 'quiet-count', String(group.items.length))
+      );
 
-      const count = notesByEp.get(ep.id) || 0;
-      if (count > 0) {
-        const badge = el('span', 'quiet-count', String(count));
-        badge.title = count + (count === 1 ? ' note' : ' notes');
-        btn.append(badge);
+      parentBtn.addEventListener('click', () => {
+        openGroupName = isOpen ? '' : group.name;
+        renderEpisodesNav();
+      });
+
+      wrap.append(parentBtn);
+
+      if (isOpen) {
+        const children = el('div', 'tree-children');
+        group.items.forEach(({ ep, idx }) => {
+          const childBtn = el('button', 'tree-child');
+          if (idx === currentEpisodeIdx) childBtn.classList.add('active');
+          const displayName = ep.title || ep.name;
+          childBtn.type = 'button';
+          childBtn.title = displayName + ' · ' + fmt(ep.duration);
+          childBtn.append(el('span', 'ep-title', displayName));
+
+          const count = notesByEp.get(ep.id) || 0;
+          if (count > 0) {
+            const badge = el('span', 'quiet-count', String(count));
+            badge.title = count + (count === 1 ? ' note' : ' notes');
+            childBtn.append(badge);
+          }
+
+          childBtn.addEventListener('click', () => {
+            setWorkspace('library');
+            selectEpisode(idx, false);
+          });
+          children.append(childBtn);
+        });
+        wrap.append(children);
       }
 
-      btn.addEventListener('click', () => {
-        setWorkspace('library');
-        selectEpisode(i, false);
-      });
-      nav.append(btn);
+      nav.append(wrap);
     });
   }
 
@@ -618,14 +716,14 @@
     $('seek').disabled = !hasAudio;
     localStorage.setItem('karp-episode', currentEpisodeIdx);
 
-    $('episodes')
-      .querySelectorAll('button')
-      .forEach((b, j) => b.classList.toggle('active', j === currentEpisodeIdx));
+    if (hasEpisodeGroups()) {
+      openGroupName = getEpisodeGroup(ep);
+    }
+    renderEpisodesNav();
 
     const epDisplayTitle = ep.title || ep.name;
     if (workspace === 'library') {
-      $('crumbRoot').textContent = 'Library';
-      $('crumb').textContent = epDisplayTitle;
+      updateLibraryBreadcrumb(ep);
     }
     $('title').textContent = ep.title || ep.name;
     $('englishTitle').textContent = ep.name && ep.name !== ep.title ? ep.name : '';
@@ -966,7 +1064,15 @@
       } else if (notesFilter.view === 'collection' && notesFilter.collectionId) {
         if (!n.collectionIds.includes(notesFilter.collectionId)) return false;
       }
-      if (notesFilter.episodeId && n.episodeId !== notesFilter.episodeId) return false;
+      if (notesFilter.episodeId) {
+        if (notesFilter.episodeId.startsWith('group:')) {
+          const targetGroup = notesFilter.episodeId.slice(6);
+          const ep = episodes.find((e) => e.id === n.episodeId);
+          if (!ep || getEpisodeGroup(ep) !== targetGroup) return false;
+        } else if (n.episodeId !== notesFilter.episodeId) {
+          return false;
+        }
+      }
       if (notesFilter.tag && !n.tags.includes(notesFilter.tag)) return false;
       if (q) {
         const hay = [
@@ -1057,24 +1163,57 @@
   function populateEpisodeFilterDropdown() {
     const sel = $('notesEpisodeFilter');
     const currentVal = notesFilter.episodeId;
-    const epMap = new Map();
-    episodes.forEach((e) => epMap.set(e.id, e.title || e.name));
-    store.getNotes().forEach((n) => {
-      if (n.episodeId && !epMap.has(n.episodeId)) {
-        epMap.set(n.episodeId, n.episodeTitle || n.episodeName || n.episodeId);
-      }
-    });
+    const validVals = new Set(['']);
 
     sel.replaceChildren();
     const optAll = el('option', '', 'All episodes');
     optAll.value = '';
     sel.append(optAll);
-    epMap.forEach((name, id) => {
-      const opt = el('option', '', name);
-      opt.value = id;
-      sel.append(opt);
+
+    if (hasEpisodeGroups()) {
+      const grouped = new Map();
+      episodes.forEach((e) => {
+        const g = getEpisodeGroup(e);
+        if (!grouped.has(g)) grouped.set(g, []);
+        grouped.get(g).push(e);
+      });
+      grouped.forEach((eps, groupName) => {
+        const og = document.createElement('optgroup');
+        og.label = groupName;
+        if (eps.length > 1) {
+          const allInGroup = el('option', '', 'All in ' + groupName);
+          allInGroup.value = 'group:' + groupName;
+          validVals.add(allInGroup.value);
+          og.append(allInGroup);
+        }
+        eps.forEach((e) => {
+          const opt = el('option', '', e.title || e.name);
+          opt.value = e.id;
+          validVals.add(e.id);
+          og.append(opt);
+        });
+        sel.append(og);
+      });
+    } else {
+      episodes.forEach((e) => {
+        const opt = el('option', '', e.title || e.name);
+        opt.value = e.id;
+        validVals.add(e.id);
+        sel.append(opt);
+      });
+    }
+
+    // Include orphaned episodes from imported/backed-up notes
+    store.getNotes().forEach((n) => {
+      if (n.episodeId && !validVals.has(n.episodeId)) {
+        const opt = el('option', '', n.episodeTitle || n.episodeName || n.episodeId);
+        opt.value = n.episodeId;
+        validVals.add(n.episodeId);
+        sel.append(opt);
+      }
     });
-    sel.value = epMap.has(currentVal) ? currentVal : '';
+
+    sel.value = validVals.has(currentVal) ? currentVal : '';
   }
 
   function renderActiveFilterChips() {
@@ -1090,9 +1229,15 @@
       });
     }
     if (notesFilter.episodeId) {
-      const ep = episodes.find((e) => e.id === notesFilter.episodeId);
+      let label;
+      if (notesFilter.episodeId.startsWith('group:')) {
+        label = 'Folder: ' + notesFilter.episodeId.slice(6);
+      } else {
+        const ep = episodes.find((e) => e.id === notesFilter.episodeId);
+        label = 'Episode: ' + (ep ? ep.title || ep.name : notesFilter.episodeId);
+      }
       chips.push({
-        label: 'Episode: ' + (ep ? ep.title || ep.name : notesFilter.episodeId),
+        label,
         clear: () => {
           notesFilter.episodeId = '';
           $('notesEpisodeFilter').value = '';

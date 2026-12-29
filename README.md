@@ -26,23 +26,29 @@ The repository includes three original fictional demo episodes (`demo-data.js`) 
 
 ## Importing your own materials
 
-Install Python 3.10 or newer and prepare a local folder with one subfolder per episode:
+Install Python 3.10 or newer and organize your local folder either flat (one subfolder per episode) or grouped into two levels by person/topic:
 
 ```text
 my-library/
-  episode-01/
-    source.json
-    transcript_bilingual.md
-    original_audio.m4a
+  Alex Karp/
+    episode-01/
+      source.json
+      transcript_bilingual.md
+      original_audio.m4a
+    episode-02/
+      ...
+  Jensen Huang/
+    episode-01/
+      ...
 ```
 
 Example `source.json`:
 
 ```json
-{"id":"episode-01","name":"我的访谈","title":"My Interview","channel":"My Podcast","duration":60,"audio_file":"original_audio.m4a"}
+{"id":"episode-01","group":"Alex Karp","name":"我的访谈","title":"My Interview","channel":"My Podcast","duration":60,"audio_file":"original_audio.m4a"}
 ```
 
-`id` is optional (defaults to the folder name) and keeps episode associations stable if you rename folders. Duration is in seconds. Each Markdown section contains a heading, English text, and Chinese translation separated by blank lines:
+`id` is optional (defaults to the folder name) and keeps episode associations stable if you rename folders. `group` is optional and automatically inferred from the parent folder name when using a two-level library structure. Duration is in seconds. Each Markdown section contains a heading, English text, and Chinese translation separated by blank lines:
 
 ```markdown
 ### 00:00:00 – 00:00:30 · Speaker

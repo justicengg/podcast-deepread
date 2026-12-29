@@ -3,6 +3,7 @@
 window.EPISODES = [
   {
     id: "demo-question-reading",
+    group: "Reading Craft",
     name: "如何带着问题阅读",
     title: "Reading with a Question in Mind",
     channel: "Podcast DeepRead · 原创示例",
@@ -49,6 +50,7 @@ window.EPISODES = [
   },
   {
     id: "demo-ai-organizations",
+    group: "Founder Dialogues",
     name: "小团队与 AI 时代的组织设计",
     title: "Small Teams and Organizational Design in the AI Era",
     channel: "思辨对话 · 原创示例",
@@ -95,6 +97,7 @@ window.EPISODES = [
   },
   {
     id: "demo-founder-tempo",
+    group: "Founder Dialogues",
     name: "创始人节奏与技术主权",
     title: "Founder Tempo and Technical Sovereignty",
     channel: "思辨对话 · 原创示例",
