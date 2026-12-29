@@ -1,4 +1,4 @@
-/* Local-first notes, highlights, collections, drafts, and backup store for Podcast DeepRead. */
+/* Local-first notes, highlights, collections, drafts, progress, SQLite sync & backup store for Podcast DeepRead. */
 (function () {
   const STORAGE_KEY = 'deepread-notes-v1';
   const SCHEMA_VERSION = 1;
@@ -59,7 +59,8 @@
       updatedAt: nowIso(),
       notes: [],
       collections: [],
-      drafts: {}
+      drafts: {},
+      progress: {}
     };
   }
 
@@ -293,48 +294,62 @@
       updatedAt: nowIso(),
       notes,
       collections: [cTech, cOrg, cFounder],
-      drafts: {}
+      drafts: {},
+      progress: {}
     };
   }
 
-  function loadState(episodes) {
+  function normalizeStateObject(parsed) {
+    return {
+      schemaVersion: SCHEMA_VERSION,
+      updatedAt: parsed.updatedAt || nowIso(),
+      notes: Array.isArray(parsed.notes) ? parsed.notes.map(normalizeNote) : [],
+      collections: Array.isArray(parsed.collections)
+        ? parsed.collections.map(normalizeCollection).filter((c) => c.name)
+        : [],
+      drafts: parsed.drafts && typeof parsed.drafts === 'object' ? parsed.drafts : {},
+      progress: parsed.progress && typeof parsed.progress === 'object' ? parsed.progress : {}
+    };
+  }
+
+  function readLocalRaw() {
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
-      if (!raw) {
-        const initial = seedForDemo(episodes || []);
-        saveState(initial);
-        return initial;
-      }
-      const parsed = JSON.parse(raw);
-      return {
-        schemaVersion: SCHEMA_VERSION,
-        updatedAt: parsed.updatedAt || nowIso(),
-        notes: Array.isArray(parsed.notes) ? parsed.notes.map(normalizeNote) : [],
-        collections: Array.isArray(parsed.collections)
-          ? parsed.collections.map(normalizeCollection).filter((c) => c.name)
-          : [],
-        drafts: parsed.drafts && typeof parsed.drafts === 'object' ? parsed.drafts : {}
-      };
+      if (!raw) return null;
+      return normalizeStateObject(JSON.parse(raw));
     } catch (err) {
-      console.error('Failed to load notes store:', err);
-      return emptyState();
+      console.error('Failed to read localStorage notes:', err);
+      return null;
     }
   }
 
-  function saveState(state) {
+  function saveLocalMirror(state) {
     state.updatedAt = nowIso();
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
       return true;
     } catch (err) {
-      console.error('Failed to save notes store:', err);
+      console.error('Failed to save localStorage mirror:', err);
       return false;
     }
   }
 
   function createStore(episodes) {
-    let state = loadState(episodes);
+    const existingLocal = readLocalRaw();
+    let hadExistingLocal = Boolean(existingLocal);
+    let state = existingLocal || seedForDemo(episodes || []);
+    if (!existingLocal) {
+      saveLocalMirror(state);
+    }
+
+    let backendMode = 'localStorage'; // 'localStorage' | 'sqlite'
+    let syncStatus = 'ok'; // 'ok' | 'saving' | 'error'
+    let syncError = '';
+    let dbInfo = null;
+    let pendingRequests = 0;
+
     const listeners = new Set();
+    const statusListeners = new Set();
 
     function notify() {
       listeners.forEach((fn) => {
@@ -346,9 +361,169 @@
       });
     }
 
-    function commit() {
-      saveState(state);
+    function notifyStatus() {
+      const info = getStorageInfo();
+      statusListeners.forEach((fn) => {
+        try {
+          fn(info);
+        } catch (err) {
+          console.error(err);
+        }
+      });
+    }
+
+    function getStorageInfo() {
+      return {
+        backendMode,
+        syncStatus,
+        syncError,
+        dbPath: dbInfo ? dbInfo.dbPath : '',
+        backupsDir: dbInfo ? dbInfo.backupsDir : '',
+        lastBackupAt: dbInfo ? dbInfo.lastBackupAt : ''
+      };
+    }
+
+    function commitLocal() {
+      saveLocalMirror(state);
       notify();
+    }
+
+    async function apiRequest(url, options) {
+      const res = await fetch(url, Object.assign({ cache: 'no-store' }, options));
+      const text = await res.text();
+      let data = {};
+      try {
+        data = text ? JSON.parse(text) : {};
+      } catch {
+        data = {};
+      }
+      if (!res.ok || data.ok === false) {
+        throw new Error(data.error || 'HTTP ' + res.status);
+      }
+      return data;
+    }
+
+    function fireSync(url, method, body) {
+      if (backendMode !== 'sqlite') return Promise.resolve(true);
+      pendingRequests++;
+      syncStatus = 'saving';
+      syncError = '';
+      notifyStatus();
+      const opts = { method };
+      if (body !== undefined) {
+        opts.headers = { 'Content-Type': 'application/json' };
+        opts.body = JSON.stringify(body);
+      }
+      return apiRequest(url, opts)
+        .then(() => {
+          pendingRequests = Math.max(0, pendingRequests - 1);
+          if (pendingRequests === 0 && !syncError) {
+            syncStatus = 'ok';
+            notifyStatus();
+          }
+          return true;
+        })
+        .catch((err) => {
+          pendingRequests = Math.max(0, pendingRequests - 1);
+          syncStatus = 'error';
+          syncError = err.message || 'Local server unreachable';
+          console.error('SQLite sync failed:', err);
+          notifyStatus();
+          return false;
+        });
+    }
+
+    async function initRemote() {
+      if (location.protocol !== 'http:' && location.protocol !== 'https:') {
+        notifyStatus();
+        return { backendMode, migrated: null };
+      }
+      try {
+        const health = await apiRequest('/api/health', { method: 'GET' });
+        if (!health || health.storage !== 'sqlite') {
+          notifyStatus();
+          return { backendMode, migrated: null };
+        }
+        backendMode = 'sqlite';
+        dbInfo = health;
+        const remote = normalizeStateObject(await apiRequest('/api/state', { method: 'GET' }));
+
+        // Determine whether localStorage contains data that should be losslessly migrated to SQLite
+        const hasLocalData =
+          state.notes.length > 0 ||
+          state.collections.length > 0 ||
+          Object.keys(state.drafts || {}).length > 0;
+        const remoteEmpty = remote.notes.length === 0 && remote.collections.length === 0;
+
+        let migrated = null;
+        if (hasLocalData && (hadExistingLocal || remoteEmpty)) {
+          const res = await apiRequest('/api/migrate', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              notes: state.notes,
+              collections: state.collections,
+              drafts: state.drafts
+            })
+          });
+          state = normalizeStateObject(res.state);
+          const r = res.result || {};
+          if (r.notesAdded || r.notesUpdated || r.collectionsAdded) {
+            migrated = r;
+          }
+        } else {
+          state = remote;
+        }
+
+        saveLocalMirror(state);
+        syncStatus = 'ok';
+        syncError = '';
+        notify();
+        notifyStatus();
+        return { backendMode, migrated };
+      } catch {
+        backendMode = 'localStorage';
+        notifyStatus();
+        return { backendMode, migrated: null };
+      }
+    }
+
+    async function retrySync() {
+      if (location.protocol !== 'http:' && location.protocol !== 'https:') {
+        return false;
+      }
+      try {
+        syncStatus = 'saving';
+        syncError = '';
+        notifyStatus();
+        const health = await apiRequest('/api/health', { method: 'GET' });
+        if (!health || health.storage !== 'sqlite') {
+          throw new Error('Local server not available');
+        }
+        backendMode = 'sqlite';
+        dbInfo = health;
+        const res = await apiRequest('/api/migrate', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            notes: state.notes,
+            collections: state.collections,
+            drafts: state.drafts
+          })
+        });
+        state = normalizeStateObject(res.state);
+        saveLocalMirror(state);
+        syncStatus = 'ok';
+        syncError = '';
+        notify();
+        notifyStatus();
+        return true;
+      } catch (err) {
+        syncStatus = 'error';
+        syncError = err.message || 'Retry failed';
+        notifyStatus();
+        return false;
+      }
     }
 
     function getState() {
@@ -358,6 +533,11 @@
     function subscribe(fn) {
       listeners.add(fn);
       return () => listeners.delete(fn);
+    }
+
+    function subscribeStatus(fn) {
+      statusListeners.add(fn);
+      return () => statusListeners.delete(fn);
     }
 
     function getNotes() {
@@ -377,7 +557,8 @@
     function createNote(payload) {
       const note = normalizeNote(payload);
       state.notes.unshift(note);
-      commit();
+      commitLocal();
+      fireSync('/api/notes', 'POST', note);
       return note;
     }
 
@@ -393,7 +574,8 @@
         })
       );
       state.notes[idx] = merged;
-      commit();
+      commitLocal();
+      fireSync('/api/notes/' + encodeURIComponent(merged.id), 'PUT', merged);
       return merged;
     }
 
@@ -401,7 +583,8 @@
       const before = state.notes.length;
       state.notes = state.notes.filter((n) => n.id !== id);
       if (state.notes.length !== before) {
-        commit();
+        commitLocal();
+        fireSync('/api/notes/' + encodeURIComponent(id), 'DELETE');
         return true;
       }
       return false;
@@ -436,7 +619,8 @@
       if (!trimmed) return null;
       const col = normalizeCollection({ name: trimmed, description: description || '' });
       state.collections.push(col);
-      commit();
+      commitLocal();
+      fireSync('/api/collections', 'POST', col);
       return col;
     }
 
@@ -448,7 +632,8 @@
       col.name = trimmed;
       col.description = String(description || '').trim();
       col.updatedAt = nowIso();
-      commit();
+      commitLocal();
+      fireSync('/api/collections/' + encodeURIComponent(col.id), 'PUT', col);
       return col;
     }
 
@@ -459,7 +644,8 @@
         state.notes.forEach((n) => {
           n.collectionIds = n.collectionIds.filter((cid) => cid !== id);
         });
-        commit();
+        commitLocal();
+        fireSync('/api/collections/' + encodeURIComponent(id), 'DELETE');
         return true;
       }
       return false;
@@ -472,7 +658,7 @@
       });
       return Array.from(counts.entries())
         .map(([name, count]) => ({ name, count }))
-        .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name, 'zh-CN'));
+        .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name, 'en'));
     }
 
     function draftKey(episodeId, paragraphId) {
@@ -488,11 +674,12 @@
       if (!draft || (!String(draft.content || '').trim() && !String(draft.tagsText || '').trim())) {
         if (state.drafts[key]) {
           delete state.drafts[key];
-          saveState(state);
+          saveLocalMirror(state);
+          fireSync('/api/drafts?key=' + encodeURIComponent(key), 'DELETE');
         }
         return;
       }
-      state.drafts[key] = {
+      const payload = {
         selectedText: String(draft.selectedText || ''),
         selectedLang: draft.selectedLang || '',
         content: String(draft.content || ''),
@@ -500,15 +687,38 @@
         collectionIds: Array.isArray(draft.collectionIds) ? draft.collectionIds.slice() : [],
         updatedAt: nowIso()
       };
-      saveState(state);
+      state.drafts[key] = payload;
+      saveLocalMirror(state);
+      fireSync('/api/drafts', 'PUT', { key, draft: payload });
     }
 
     function clearDraft(episodeId, paragraphId) {
       const key = draftKey(episodeId, paragraphId);
       if (state.drafts[key]) {
         delete state.drafts[key];
-        saveState(state);
+        saveLocalMirror(state);
+        fireSync('/api/drafts?key=' + encodeURIComponent(key), 'DELETE');
       }
+    }
+
+    function getProgress(episodeId) {
+      return (state.progress && state.progress[episodeId]) || { scrollY: 0, percent: 0 };
+    }
+
+    function setProgress(episodeId, scrollY, percent) {
+      if (!episodeId) return;
+      if (!state.progress) state.progress = {};
+      state.progress[episodeId] = {
+        scrollY: Math.max(0, Number(scrollY) || 0),
+        percent: Math.max(0, Math.min(100, Math.round(Number(percent) || 0))),
+        updatedAt: nowIso()
+      };
+      saveLocalMirror(state);
+      fireSync('/api/progress', 'PUT', {
+        episodeId,
+        scrollY: state.progress[episodeId].scrollY,
+        percent: state.progress[episodeId].percent
+      });
     }
 
     function findParagraphIndex(episode, note) {
@@ -517,7 +727,6 @@
         const exact = episode.rows.findIndex((r) => r.id === note.paragraphId);
         if (exact >= 0) return exact;
       }
-      // Fallback: match closest timestamp within 2.5s
       let bestIdx = -1;
       let bestDiff = 2.5;
       episode.rows.forEach((r, idx) => {
@@ -528,7 +737,6 @@
         }
       });
       if (bestIdx >= 0) return bestIdx;
-      // Fallback: match selected text snippet
       if (note.selectedText) {
         const needle = note.selectedText.trim().slice(0, 40).toLowerCase();
         if (needle.length >= 6) {
@@ -646,6 +854,14 @@
       );
     }
 
+    async function triggerServerBackup() {
+      if (backendMode !== 'sqlite') return null;
+      const res = await apiRequest('/api/backup', { method: 'POST' });
+      if (res.health) dbInfo = res.health;
+      notifyStatus();
+      return res;
+    }
+
     function parseBackup(rawText) {
       const parsed = JSON.parse(rawText);
       if (!parsed || typeof parsed !== 'object') {
@@ -662,12 +878,28 @@
       };
     }
 
-    function importBackup(rawText, mode) {
+    async function importBackup(rawText, mode) {
       const incoming = parseBackup(rawText);
+      if (backendMode === 'sqlite') {
+        const res = await apiRequest('/api/import', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            mode: mode === 'replace' ? 'replace' : 'merge',
+            notes: incoming.notes,
+            collections: incoming.collections
+          })
+        });
+        state = normalizeStateObject(res.state);
+        saveLocalMirror(state);
+        notify();
+        return res.result;
+      }
+
       if (mode === 'replace') {
         state.notes = incoming.notes;
         state.collections = incoming.collections;
-        commit();
+        commitLocal();
         return {
           mode: 'replace',
           notesAdded: incoming.notes.length,
@@ -676,7 +908,6 @@
         };
       }
 
-      // Merge mode: preserve existing, update only if incoming is newer
       let collectionsAdded = 0;
       const colById = new Map(state.collections.map((c) => [c.id, c]));
       incoming.collections.forEach((col) => {
@@ -707,11 +938,15 @@
         }
       });
 
-      commit();
+      commitLocal();
       return { mode: 'merge', notesAdded, notesUpdated, collectionsAdded };
     }
 
     return {
+      initRemote,
+      retrySync,
+      getStorageInfo,
+      subscribeStatus,
       getState,
       subscribe,
       getNotes,
@@ -731,9 +966,12 @@
       getDraft,
       setDraft,
       clearDraft,
+      getProgress,
+      setProgress,
       findParagraphIndex,
       buildMarkdown,
       exportBackupJson,
+      triggerServerBackup,
       parseBackup,
       importBackup
     };

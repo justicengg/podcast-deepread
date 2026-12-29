@@ -53,12 +53,17 @@ def import_episode(folder, inferred_group="", id_prefix=""):
     audio = folder / meta.get("audio_file", "original_audio.m4a")
     episode_id = meta.get("id") or (f"{id_prefix}/{folder.name}" if id_prefix else folder.name)
     group = meta.get("group") or meta.get("person") or inferred_group
+    date = meta.get("date") or meta.get("published_at") or meta.get("upload_date") or ""
+    if len(str(date)) == 8 and str(date).isdigit():
+        date = f"{date[:4]}-{date[4:6]}-{date[6:]}"
     ep = dict(id=episode_id, name=meta.get("name", meta["title"]), title=meta["title"],
               channel=meta.get("channel", ""), duration=duration,
               url=meta.get("webpage_url", ""), audio=audio.resolve().as_uri() if audio.is_file() else "",
               rows=rows)
     if group:
         ep["group"] = group
+    if date:
+        ep["date"] = str(date)
     return ep
 
 

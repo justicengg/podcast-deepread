@@ -71,7 +71,17 @@
     expand:
       '<path d="m7 9 5 5 5-5"/>',
     collapse:
-      '<path d="m7 15 5-5 5 5"/>'
+      '<path d="m7 15 5-5 5 5"/>',
+    arrowLeft:
+      '<path d="M19 12H5"/><path d="m11 6-6 6 6 6"/>',
+    more:
+      '<circle cx="6" cy="12" r="1.3" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.3" fill="currentColor" stroke="none"/><circle cx="18" cy="12" r="1.3" fill="currentColor" stroke="none"/>',
+    database:
+      '<ellipse cx="12" cy="6" rx="7" ry="2.8"/><path d="M5 6v12c0 1.55 3.13 2.8 7 2.8s7-1.25 7-2.8V6"/><path d="M5 12c0 1.55 3.13 2.8 7 2.8s7-1.25 7-2.8"/>',
+    listCozy:
+      '<path d="M4 6h16"/><path d="M4 12h16"/><path d="M4 18h10"/>',
+    listCompact:
+      '<path d="M4 5.5h16"/><path d="M4 10h16"/><path d="M4 14.5h16"/><path d="M4 19h12"/>'
   };
 
   function svg(name, size, extraClass) {

@@ -5,28 +5,35 @@ A local-first, bilingual podcast reader and deep-reading note system for sustain
 ## Features
 
 ### Bilingual Reading & Audio
-- Parallel English–Chinese paragraphs, with responsive layout and single-language modes.
-- Timestamp-linked audio playback, speed controls, and optional follow-along scrolling.
-- Warm paper, light (`white`), and dark themes, adjustable typography, and focus mode.
-- In-episode search and saved reading position in the current browser.
+- Parallel English–Chinese paragraphs with optical size/gray balance, divider-free proximity rhythm, and single-language (`English` / `Chinese`) modes.
+- Two-level **Person / Folder → Episodes** directory tree with rounded L-shaped branch connectors, publish date/duration/reading progress metadata, persisted folder states, and a drag-to-resize sidebar (`210px–420px`).
+- Timestamp-linked audio playback with RFC 7233 HTTP `Range` seeking, playback speed controls, and optional follow-along scrolling.
+- Warm Paper, Light, and Dark themes, adjustable typography, and focus mode.
 
-### Deep-Reading Notes System
-- **Reading-time interactions**: Select any English or Chinese text to highlight (`高亮`), create a note (`记笔记`), or save/bookmark (`收藏`). Or hover any paragraph and click `+ 记笔记`.
-- **Non-intrusive inline composer**: Opens directly below the active paragraph so it never obscures the sentence you are reading. No title or category required. Drafts auto-save as you type (`Cmd/Ctrl + Enter` to save, `Esc` to close and keep draft).
-- **Standalone Notes workspace**: Switch between **Library** and **Notes** in the sidebar to search across all episodes, sort by updated/created time, filter by episode/tag/type, edit inline, delete, expand full bilingual context, jump back to the exact paragraph, or click a timestamp to play the original audio.
-- **Collections (主题集合)**: Organize notes across multiple custom themes (e.g., 技术主权, AI 与组织设计, 创始人哲学). A single note can belong to multiple collections.
-- **Markdown export**: Export the current view, a single collection, or a multi-selected batch as clean Markdown containing personal thoughts, quoted text, optional collapsible bilingual context, episode title, speaker, source link, tags, and timestamp.
-- **Backup & restore**: Export all local notes and collections as JSON, and restore later in either merge mode or replace mode.
+### Deep-Reading Notes System (V2)
+- **Durable local SQLite persistence**: Run `python3 server.py` (or `./start.sh`) to store all notes, highlights, bookmarks, collections, drafts, and reading progress in `user_data/deepread.db` (SQLite WAL mode) with automatic rolling JSON backups in `user_data/backups/`.
+- **Lossless `localStorage` migration**: Existing browser `localStorage` (`deepread-notes-v1`) notes are automatically and idempotently merged into SQLite on first connection—no duplicates, no data loss. Also works standalone via `file://` with automatic browser fallback.
+- **In-place audio playback inside Notes**: Click any timestamp in the Notes workspace to audition the original audio directly without leaving Notes—preserving search queries, filters, expanded context, and scroll position.
+- **Bidirectional navigation**: Click `Source ↗` on a note to jump straight to the exact transcript paragraph, then click `← Back to …` in the top banner to restore your exact Notes search, filters, and scroll position.
+- **Low-friction capture**: Select any English or Chinese passage for `Highlight` / `Note` / `Save`, or press `N` while reading to open the inline composer below the current paragraph. Drafts auto-save to SQLite and restore across reloads.
+- **Collections, density & export**: Organize notes across multiple Collections, switch between Comfortable and Compact density, use `···` for Edit/Delete, export clean Markdown, and back up or restore JSON snapshots (merge or replace).
 
-## Quick start
+## Quick start (Recommended — Local SQLite & Range Audio)
 
-Clone the repository and open `index.html` directly in a desktop browser (or serve it with a local static server). No backend, account, or build step is required.
+Requires Python 3.10+ (standard library only, zero external packages):
 
-The repository includes three original fictional demo episodes (`demo-data.js`) and starter sample notes/collections on first visit so you can explore the full Library → Note → Search → Collection → Export workflow immediately.
+```sh
+python3 server.py
+# Or: ./start.sh
+```
+
+This starts the local server at `http://127.0.0.1:8765/`, opens it in your browser, stores notes in `user_data/deepread.db`, writes rolling JSON backups to `user_data/backups/`, and streams local audio with full HTTP `Range` seeking.
+
+You can also open `index.html` directly via `file://` without starting the server (notes fall back to browser `localStorage`).
 
 ## Importing your own materials
 
-Install Python 3.10 or newer and organize your local folder either flat (one subfolder per episode) or grouped into two levels by person/topic:
+Organize your local library either flat (one subfolder per episode) or grouped into two levels by person/topic:
 
 ```text
 my-library/
@@ -45,10 +52,15 @@ my-library/
 Example `source.json`:
 
 ```json
-{"id":"episode-01","group":"Alex Karp","name":"我的访谈","title":"My Interview","channel":"My Podcast","duration":60,"audio_file":"original_audio.m4a"}
+{"id":"episode-01","group":"Alex Karp","date":"2025-11-12","name":"访谈简短主题","title":"Full English Interview Title","channel":"My Podcast","duration":60,"audio_file":"original_audio.m4a"}
 ```
 
-`id` is optional (defaults to the folder name) and keeps episode associations stable if you rename folders. `group` is optional and automatically inferred from the parent folder name when using a two-level library structure. Duration is in seconds. Each Markdown section contains a heading, English text, and Chinese translation separated by blank lines:
+- `id` (optional): defaults to the folder name; keeps note links stable if you rename folders.
+- `group` (optional): automatically inferred from the parent folder name in two-level libraries.
+- `date` (optional): publish date (`YYYY-MM` or `YYYY-MM-DD`, also reads `published_at` / `upload_date`).
+- `name`: concise topic title displayed in the sidebar; `title` holds the full English title (shown in the reading header and sidebar tooltip).
+
+Each Markdown section in `transcript_bilingual.md` contains a heading, English text, and Chinese translation separated by blank lines:
 
 ```markdown
 ### 00:00:00 – 00:00:30 · Speaker
@@ -66,14 +78,12 @@ python3 build.py /absolute/path/to/my-library
 
 `build.py` writes gitignored `data.js` and assigns a deterministic **stable paragraph ID** (`seg-<rounded_start>-<fnv1a8>`) derived from the start timestamp and normalized English opening text. Re-importing revised translations preserves existing note links.
 
-Open or refresh `index.html`. If your browser restricts local `file://` audio, use a Chromium-based desktop browser and open the HTML directly.
+## Data storage, migration & privacy
 
-## Data storage & privacy
-
-- Audio, transcripts, and imported `data.js` stay strictly on your machine and are ignored by git.
-- Notes, highlights, bookmarks, collections, and unsaved drafts are stored locally in `localStorage` under `deepread-notes-v1`.
-- Use **备份与恢复** in the bottom-left sidebar periodically to export a JSON backup.
-- See [DESIGN.md](DESIGN.md) for the product interaction design, information architecture, and data schema.
+- Audio, transcripts, imported `data.js`, and `user_data/` (SQLite database and automatic JSON backups) stay strictly on your machine and are ignored by git.
+- When switching from `file://` (`localStorage`) to `python3 server.py` (`http://127.0.0.1:8765`), any existing browser notes are merged idempotently via `POST /api/migrate`. To migrate notes from a different browser or origin, export a JSON backup from **Backup & restore** in the old browser and import it (Merge mode) in the new one.
+- If a save to the local server fails (e.g. `server.py` was stopped), edits remain safe in the browser cache and the sidebar footer displays **Save failed · Retry** to re-sync once the server is back up.
+- See [DESIGN.md](DESIGN.md) for architecture and schema details.
 
 ## License
 
@@ -81,4 +91,4 @@ MIT.
 
 ## Podcast transcription skill
 
-The [podcast-deep-reader skill](skills/podcast-deep-reader/SKILL.md) covers authorized audio acquisition, local Whisper transcription, timestamped exports, translation batches, and reader import. It can be copied into an agent's skill directory or used directly from this repository. Translation uses the agent or a configured translation model; the supplied CLI handles deterministic audio and document processing.
+The [podcast-deep-reader skill](skills/podcast-deep-reader/SKILL.md) covers authorized audio acquisition, local Whisper transcription, timestamped exports, translation batches, and reader import.

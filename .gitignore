@@ -15,3 +15,7 @@ reading_groups.json
 translations.json
 translation_cache.json
 validation.json
+user_data/
+*.db
+*.db-wal
+*.db-shm

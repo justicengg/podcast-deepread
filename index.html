@@ -87,12 +87,18 @@
     </div>
 
     <div class="side-foot">
+      <button id="storageStatusBtn" class="storage-status" type="button" title="Local storage status">
+        <span class="status-dot" aria-hidden="true"></span>
+        <span id="storageStatusText">Local cache</span>
+      </button>
       <button id="openBackupBtn" class="side-foot-btn">
         <span class="nav-ico" data-icon="backup" data-size="15"></span>
         <span>Backup &amp; restore</span>
       </button>
       <div id="collectionStats" class="side-stats"></div>
     </div>
+
+    <div id="sidebarResizer" class="sidebar-resizer" aria-hidden="true" title="Drag to resize sidebar"></div>
   </aside>
 
   <div id="sidebarBackdrop" hidden></div>
@@ -143,6 +149,16 @@
       <button id="closeSearch" class="quiet-btn">Close</button>
     </div>
 
+    <div id="returnToNotesBar" class="return-notes-bar" hidden>
+      <button id="returnToNotesBtn" class="return-notes-btn" type="button">
+        <span data-icon="arrowLeft" data-size="14"></span>
+        <span id="returnToNotesLabel">Back to Notes</span>
+      </button>
+      <button id="dismissReturnBtn" class="tool-icon-btn" type="button" aria-label="Dismiss">
+        <span data-icon="close" data-size="14"></span>
+      </button>
+    </div>
+
     <section id="libraryView">
       <article>
         <section class="intro">
@@ -154,7 +170,7 @@
               <span>Original interview</span>
               <span data-icon="arrowUpRight" data-size="13"></span>
             </a>
-            <span class="intro-tip">Select any text to highlight, save, or take a note</span>
+            <span class="intro-tip">Select text to highlight or press <kbd class="kbd-inline">N</kbd> to take a note</span>
           </div>
         </section>
         <div class="columnbar">
@@ -199,6 +215,14 @@
               <option value="createdAt-desc">Newest first</option>
               <option value="createdAt-asc">Oldest first</option>
             </select>
+            <div class="density-seg" role="group" aria-label="List density">
+              <button id="densityCozyBtn" class="density-btn active" type="button" title="Comfortable view" aria-label="Comfortable view">
+                <span data-icon="listCozy" data-size="14"></span>
+              </button>
+              <button id="densityCompactBtn" class="density-btn" type="button" title="Compact view" aria-label="Compact view">
+                <span data-icon="listCompact" data-size="14"></span>
+              </button>
+            </div>
             <button id="toggleSelectModeBtn" class="quiet-btn">Select</button>
             <button id="exportMarkdownBtn" class="primary-btn">
               <span data-icon="download" data-size="14"></span>
@@ -351,14 +375,17 @@
         </button>
       </div>
       <div class="modal-body">
-        <p class="backup-desc">All notes, highlights, bookmarks, and collections are stored locally in this browser. Export a JSON backup periodically to keep a portable copy.</p>
+        <p id="backupStorageDesc" class="backup-desc">All notes, highlights, bookmarks, and collections stay locally on your machine.</p>
         <div class="backup-block">
           <div class="backup-block-title">Export backup</div>
           <p id="backupSummary" class="modal-hint"></p>
-          <button type="button" id="downloadBackupBtn" class="primary-btn">
-            <span data-icon="download" data-size="13"></span>
-            <span>Export JSON</span>
-          </button>
+          <div class="modal-foot-btns">
+            <button type="button" id="downloadBackupBtn" class="primary-btn">
+              <span data-icon="download" data-size="13"></span>
+              <span>Export JSON</span>
+            </button>
+            <button type="button" id="retrySyncBtn" class="quiet-btn" hidden>Retry local sync</button>
+          </div>
         </div>
         <div class="backup-block">
           <div class="backup-block-title">Restore from backup</div>

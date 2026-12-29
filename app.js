@@ -1,4 +1,4 @@
-/* Podcast DeepRead — Bilingual Reader & Local-First Notes Controller */
+/* Podcast DeepRead V2 — Bilingual Reader, Local SQLite Notes & In-Place Audio Controller */
 (function () {
   const $ = (id) => document.getElementById(id);
   const audio = $('audio');
@@ -27,14 +27,35 @@
     Math.max(1, Math.round(totalDuration / 60)) +
     ' min';
 
-  // App state
+  // ---------------- App State ----------------
   let workspace = 'library'; // 'library' | 'notes'
-  let currentEpisodeIdx = 0;
+  let currentEpisodeIdx = 0; // Episode currently open in Library view
+  let playingEpisodeIdx = -1; // Episode currently loaded in <audio> player (decoupled!)
+  let playingNoteId = ''; // Note being auditioned in-place in Notes view
   let activeSegIdx = -1;
   let mode = localStorage.getItem('karp-mode') || 'both';
   let fontSize = Number(localStorage.getItem('karp-size')) || 18;
+  let notesDensity = localStorage.getItem('deepread-notes-density') || 'cozy'; // 'cozy' | 'compact'
   let searchMatches = [];
   let searchMatchIndex = 0;
+
+  // Persisted open sidebar groups
+  function loadOpenGroups() {
+    try {
+      const raw = localStorage.getItem('deepread-open-groups');
+      if (!raw) return null;
+      const arr = JSON.parse(raw);
+      return Array.isArray(arr) ? new Set(arr.map(String)) : null;
+    } catch {
+      return null;
+    }
+  }
+  function saveOpenGroups(set) {
+    try {
+      localStorage.setItem('deepread-open-groups', JSON.stringify(Array.from(set)));
+    } catch {}
+  }
+  let openGroups = loadOpenGroups();
 
   // Reading inline state
   let activeComposer = null;
@@ -52,8 +73,10 @@
   };
   let expandedNoteIds = new Set();
   let editingNoteInListId = null;
+  let openMoreMenuNoteId = null;
   let selectMode = false;
   let selectedNoteIds = new Set();
+  let notesReturnSnapshot = null;
 
   // Modal state
   let editingCollectionId = null;
@@ -69,7 +92,7 @@
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => {
       node.hidden = true;
-    }, 2400);
+    }, 2600);
   }
 
   function el(tag, cls, txt) {
@@ -90,6 +113,14 @@
     );
   }
 
+  function formatShortDuration(sec) {
+    const m = Math.max(1, Math.round((Number(sec) || 0) / 60));
+    if (m < 60) return m + 'm';
+    const h = Math.floor(m / 60);
+    const rem = m % 60;
+    return rem ? h + 'h ' + rem + 'm' : h + 'h';
+  }
+
   function downloadFile(filename, content, mime) {
     const blob = new Blob([content], { type: mime });
     const url = URL.createObjectURL(blob);
@@ -105,6 +136,71 @@
   function closeMobileNav() {
     document.body.classList.remove('nav-open');
   }
+
+  // ---------------- Resizable Sidebar ----------------
+  function applySidebarWidth(px) {
+    const clamped = Math.min(420, Math.max(210, Math.round(px)));
+    document.documentElement.style.setProperty('--sidebar', clamped + 'px');
+    localStorage.setItem('deepread-sidebar-w', String(clamped));
+  }
+
+  const savedSidebarW = Number(localStorage.getItem('deepread-sidebar-w'));
+  if (savedSidebarW >= 210 && savedSidebarW <= 420) {
+    document.documentElement.style.setProperty('--sidebar', savedSidebarW + 'px');
+  }
+
+  const resizer = $('sidebarResizer');
+  if (resizer) {
+    resizer.addEventListener('mousedown', (ev) => {
+      ev.preventDefault();
+      document.body.classList.add('resizing-sidebar');
+      const onMove = (moveEv) => applySidebarWidth(moveEv.clientX);
+      const onUp = () => {
+        document.body.classList.remove('resizing-sidebar');
+        document.removeEventListener('mousemove', onMove);
+        document.removeEventListener('mouseup', onUp);
+      };
+      document.addEventListener('mousemove', onMove);
+      document.addEventListener('mouseup', onUp);
+    });
+  }
+
+  // ---------------- Storage Status & Sync UI ----------------
+  function renderStorageStatus(info) {
+    const btn = $('storageStatusBtn');
+    const txt = $('storageStatusText');
+    if (!btn || !txt) return;
+    btn.classList.remove('is-sqlite', 'is-saving', 'is-error');
+    if (info.syncStatus === 'error') {
+      btn.classList.add('is-error');
+      txt.textContent = 'Save failed · Retry';
+      btn.title = 'Local database save failed: ' + (info.syncError || 'Server unreachable') + '. Click to retry.';
+    } else if (info.backendMode === 'sqlite') {
+      btn.classList.add(info.syncStatus === 'saving' ? 'is-saving' : 'is-sqlite');
+      txt.textContent = info.syncStatus === 'saving' ? 'Saving to SQLite…' : 'Local SQLite · Saved';
+      btn.title = 'Saved to ' + (info.dbPath || 'local SQLite database');
+    } else {
+      txt.textContent = 'Browser storage';
+      btn.title = 'Running without server.py — notes saved in browser localStorage. Run python3 server.py for local SQLite storage.';
+    }
+  }
+
+  store.subscribeStatus((info) => {
+    renderStorageStatus(info);
+    if (info.syncStatus === 'error') {
+      showToast('Local DB save failed — kept in browser cache. Click Retry to sync.');
+    }
+  });
+
+  $('storageStatusBtn').onclick = async () => {
+    const info = store.getStorageInfo();
+    if (info.syncStatus === 'error') {
+      const ok = await store.retrySync();
+      showToast(ok ? 'Synced to local SQLite database' : 'Still unable to reach local server');
+    } else {
+      $('openBackupBtn').click();
+    }
+  };
 
   // ---------------- Theme, Font & Focus ----------------
   function applyFont(n) {
@@ -147,8 +243,7 @@
   $('sidebarSearchBtn').onclick = triggerQuickSearch;
   $('searchBtn').onclick = triggerQuickSearch;
 
-  let openGroupName = null;
-
+  // ---------------- Grouping & Breadcrumbs ----------------
   function hasEpisodeGroups() {
     return episodes.some((ep) => Boolean(ep.group && String(ep.group).trim()));
   }
@@ -168,11 +263,48 @@
       $('crumbGroup').hidden = true;
       $('crumbGroupSep').hidden = true;
     }
-    $('crumb').textContent = ep ? ep.title || ep.name : '';
+    $('crumb').textContent = ep ? ep.name || ep.title : '';
   }
 
+  function updateReturnBar() {
+    const bar = $('returnToNotesBar');
+    if (workspace === 'library' && notesReturnSnapshot) {
+      $('returnToNotesLabel').textContent = notesReturnSnapshot.label || 'Back to Notes';
+      bar.hidden = false;
+    } else {
+      bar.hidden = true;
+    }
+  }
+
+  function restoreNotesFromSnapshot() {
+    if (!notesReturnSnapshot) return;
+    const snap = notesReturnSnapshot;
+    notesReturnSnapshot = null;
+    notesFilter = Object.assign({}, snap.filter);
+    expandedNoteIds = new Set(snap.expandedNoteIds || []);
+    $('notesSearch').value = notesFilter.query || '';
+    $('notesSort').value = notesFilter.sort || 'updatedAt-desc';
+    setWorkspace('notes', true);
+    requestAnimationFrame(() => {
+      window.scrollTo(0, snap.scrollY || 0);
+      if (snap.noteId) {
+        const card = $('notesList').querySelector('[data-note-id="' + snap.noteId + '"]');
+        if (card) {
+          card.classList.add('jump-flash');
+          setTimeout(() => card.classList.remove('jump-flash'), 1600);
+        }
+      }
+    });
+  }
+
+  $('returnToNotesBtn').onclick = restoreNotesFromSnapshot;
+  $('dismissReturnBtn').onclick = () => {
+    notesReturnSnapshot = null;
+    updateReturnBar();
+  };
+
   // ---------------- Workspace Switching ----------------
-  function setWorkspace(next) {
+  function setWorkspace(next, preserveScroll) {
     workspace = next;
     const isLib = next === 'library';
     $('navLibrary').classList.toggle('active', isLib);
@@ -186,6 +318,8 @@
     $('notesView').hidden = isLib;
 
     $('searchBtn').hidden = !isLib;
+    updateReturnBar();
+
     if (!isLib) {
       $('searchBox').hidden = true;
       hideSelectionPopover();
@@ -194,7 +328,7 @@
       $('crumbGroupSep').hidden = true;
       renderNotesSidebar();
       renderNotesView();
-      window.scrollTo(0, 0);
+      if (!preserveScroll) window.scrollTo(0, 0);
     } else {
       updateLibraryBreadcrumb(episodes[currentEpisodeIdx]);
     }
@@ -202,9 +336,21 @@
   }
 
   $('navLibrary').onclick = () => setWorkspace('library');
-  $('navNotes').onclick = () => setWorkspace('notes');
+  $('navNotes').onclick = () => {
+    notesReturnSnapshot = null;
+    setWorkspace('notes');
+  };
 
   // ---------------- Library Episode Tree (2-level Group -> Episodes) ----------------
+  function buildEpisodeMetaText(ep) {
+    const parts = [];
+    if (ep.date) parts.push(ep.date);
+    parts.push(formatShortDuration(ep.duration));
+    const prog = store.getProgress(ep.id);
+    if (prog && prog.percent > 0) parts.push(prog.percent + '%');
+    return parts.join(' · ');
+  }
+
   function renderEpisodesNav() {
     const nav = $('episodes');
     nav.replaceChildren();
@@ -217,12 +363,16 @@
       episodes.forEach((ep, i) => {
         const btn = el('button');
         if (i === currentEpisodeIdx) btn.classList.add('active');
-        const displayName = ep.title || ep.name;
-        btn.title = displayName + ' · ' + fmt(ep.duration);
+        const shortName = ep.name || ep.title;
+        const fullTooltip =
+          (ep.title && ep.title !== shortName ? shortName + '\n' + ep.title : shortName) +
+          ' · ' +
+          fmt(ep.duration);
+        btn.title = fullTooltip;
 
         const ico = el('span', 'nav-ico');
         ico.append(Icons.el('headphones', 15));
-        btn.append(ico, el('span', 'ep-title', displayName));
+        btn.append(ico, el('span', 'ep-title', shortName));
 
         const count = notesByEp.get(ep.id) || 0;
         if (count > 0) {
@@ -232,15 +382,15 @@
         }
 
         btn.addEventListener('click', () => {
+          notesReturnSnapshot = null;
           setWorkspace('library');
-          selectEpisode(i, false);
+          selectEpisode(i, true);
         });
         nav.append(btn);
       });
       return;
     }
 
-    // Group episodes while preserving order of first appearance
     const groups = [];
     const groupMap = new Map();
     episodes.forEach((ep, idx) => {
@@ -253,12 +403,16 @@
       groupMap.get(gName).items.push({ ep, idx });
     });
 
-    if (openGroupName === null && episodes[currentEpisodeIdx]) {
-      openGroupName = getEpisodeGroup(episodes[currentEpisodeIdx]);
+    if (openGroups === null) {
+      openGroups = new Set();
+      if (episodes[currentEpisodeIdx]) {
+        openGroups.add(getEpisodeGroup(episodes[currentEpisodeIdx]));
+      }
+      saveOpenGroups(openGroups);
     }
 
     groups.forEach((group) => {
-      const isOpen = openGroupName === group.name;
+      const isOpen = openGroups.has(group.name);
       const wrap = el('div', 'tree-group' + (isOpen ? ' is-open' : ''));
 
       const parentBtn = el('button', 'tree-parent');
@@ -275,7 +429,9 @@
       );
 
       parentBtn.addEventListener('click', () => {
-        openGroupName = isOpen ? '' : group.name;
+        if (openGroups.has(group.name)) openGroups.delete(group.name);
+        else openGroups.add(group.name);
+        saveOpenGroups(openGroups);
         renderEpisodesNav();
       });
 
@@ -286,10 +442,21 @@
         group.items.forEach(({ ep, idx }) => {
           const childBtn = el('button', 'tree-child');
           if (idx === currentEpisodeIdx) childBtn.classList.add('active');
-          const displayName = ep.title || ep.name;
+          // Prefer concise theme name (ep.name), keep full English title in tooltip
+          const shortName = ep.name || ep.title;
+          const fullTooltip =
+            (ep.title && ep.title !== shortName ? shortName + '\n' + ep.title : shortName) +
+            '\n' +
+            fmt(ep.duration);
           childBtn.type = 'button';
-          childBtn.title = displayName + ' · ' + fmt(ep.duration);
-          childBtn.append(el('span', 'ep-title', displayName));
+          childBtn.title = fullTooltip;
+
+          const mainCol = el('div', 'tree-child-main');
+          mainCol.append(
+            el('span', 'ep-title', shortName),
+            el('span', 'tree-child-meta', buildEpisodeMetaText(ep))
+          );
+          childBtn.append(mainCol);
 
           const count = notesByEp.get(ep.id) || 0;
           if (count > 0) {
@@ -299,8 +466,9 @@
           }
 
           childBtn.addEventListener('click', () => {
+            notesReturnSnapshot = null;
             setWorkspace('library');
-            selectEpisode(idx, false);
+            selectEpisode(idx, true);
           });
           children.append(childBtn);
         });
@@ -497,7 +665,7 @@
     });
 
     setTimeout(() => {
-      textarea.focus();
+      textarea.focus({ preventScroll: true });
       textarea.setSelectionRange(textarea.value.length, textarea.value.length);
     }, 0);
 
@@ -510,6 +678,7 @@
     const row = ep.rows[segIdx];
     const segNotes = store.getNotesForParagraph(ep.id, row.id);
     const hasNotes = segNotes.length > 0;
+    const hasDraft = Boolean(store.getDraft(ep.id, row.id));
     segEl.classList.toggle('has-notes', hasNotes);
 
     const enP = segEl.querySelector('p.en');
@@ -536,9 +705,10 @@
         actions.append(pill);
       }
       const addBtn = el('button', 'seg-add-note');
-      addBtn.append(Icons.el('noteAdd', 13), document.createTextNode('Note'));
+      addBtn.append(Icons.el('noteAdd', 13), document.createTextNode(hasDraft ? 'Draft' : 'Note'));
       addBtn.type = 'button';
-      addBtn.title = 'Add a note below this paragraph';
+      addBtn.title = hasDraft ? 'Resume saved draft (N)' : 'Add a note below this paragraph (N)';
+      if (hasDraft) addBtn.style.opacity = '1';
       addBtn.addEventListener('click', () => {
         openComposerForSegment(segIdx, '', '', null);
       });
@@ -590,10 +760,13 @@
       const isEditing = Boolean(activeComposer.editingNoteId);
       const existingNote = isEditing ? store.getNote(activeComposer.editingNoteId) : null;
       const draft = !isEditing ? store.getDraft(ep.id, row.id) : null;
+      const savedScrollY = window.scrollY;
 
       const composerEl = buildComposerElement({
         paragraphId: row.id,
-        quoteText: activeComposer.selectedText || (existingNote ? existingNote.selectedText : ''),
+        quoteText:
+          activeComposer.selectedText ||
+          (existingNote ? existingNote.selectedText : draft ? draft.selectedText : ''),
         initialContent: existingNote ? existingNote.content : draft ? draft.content : '',
         initialTagsText: existingNote
           ? existingNote.tags.join(' ')
@@ -609,15 +782,17 @@
           ? null
           : (d) => {
               store.setDraft(ep.id, row.id, {
-                selectedText: activeComposer.selectedText,
-                selectedLang: activeComposer.selectedLang,
+                selectedText: activeComposer.selectedText || (draft ? draft.selectedText : ''),
+                selectedLang: activeComposer.selectedLang || (draft ? draft.selectedLang : ''),
                 content: d.content,
                 tagsText: d.tagsText,
                 collectionIds: d.collectionIds
               });
             },
         onSave: ({ content, tags, collectionIds }) => {
-          const quote = activeComposer.selectedText || (existingNote ? existingNote.selectedText : '');
+          const quote =
+            activeComposer.selectedText ||
+            (existingNote ? existingNote.selectedText : draft ? draft.selectedText : '');
           if (!content && !quote) return false;
 
           if (isEditing && existingNote) {
@@ -640,7 +815,7 @@
               end: row.end,
               speaker: row.speaker,
               selectedText: quote,
-              selectedLang: activeComposer.selectedLang,
+              selectedLang: activeComposer.selectedLang || (draft ? draft.selectedLang : ''),
               enParagraph: row.en,
               zhParagraph: row.zh,
               content,
@@ -654,11 +829,13 @@
 
           activeComposer = null;
           refreshSegmentMetaAndExtras(segEl, segIdx);
+          requestAnimationFrame(() => window.scrollTo(0, savedScrollY));
           return true;
         },
         onCancel: () => {
           activeComposer = null;
           refreshSegmentMetaAndExtras(segEl, segIdx);
+          requestAnimationFrame(() => window.scrollTo(0, savedScrollY));
         }
       });
 
@@ -693,14 +870,120 @@
       const comp = segEl.querySelector('.inline-composer');
       if (comp) {
         const rect = comp.getBoundingClientRect();
-        if (rect.bottom > window.innerHeight - 96) {
-          comp.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        if (rect.bottom > window.innerHeight - 86) {
+          window.scrollBy({ top: rect.bottom - (window.innerHeight - 96), behavior: 'smooth' });
         }
       }
     }
   }
 
-  // ---------------- Select & Render Episode ----------------
+  function findCenterVisibleSegmentIdx() {
+    const segs = Array.from(document.querySelectorAll('#reading .segment'));
+    if (!segs.length) return 0;
+    const targetY = window.innerHeight * 0.38;
+    let bestIdx = 0;
+    let bestDist = Infinity;
+    segs.forEach((s) => {
+      const r = s.getBoundingClientRect();
+      const mid = (r.top + r.bottom) / 2;
+      const dist = Math.abs(mid - targetY);
+      if (dist < bestDist) {
+        bestDist = dist;
+        bestIdx = Number(s.dataset.segIdx);
+      }
+    });
+    return bestIdx;
+  }
+
+  // ---------------- Audio Source Resolution & Decoupled Playback ----------------
+  function resolveAudioUrl(ep) {
+    if (!ep || !ep.audio) return '';
+    const isHttp = location.protocol === 'http:' || location.protocol === 'https:';
+    if (isHttp && ep.audio.startsWith('file://')) {
+      return '/api/audio?id=' + encodeURIComponent(ep.id);
+    }
+    return ep.audio;
+  }
+
+  function loadAudioForEpisode(epIdx, labelSuffix) {
+    const ep = episodes[epIdx];
+    if (!ep) return false;
+    const src = resolveAudioUrl(ep);
+    const hasAudio = Boolean(src);
+    playingEpisodeIdx = epIdx;
+
+    $('play').disabled = !hasAudio;
+    $('back').disabled = !hasAudio;
+    $('forward').disabled = !hasAudio;
+    $('seek').disabled = !hasAudio;
+
+    const title = ep.name || ep.title;
+    $('playing').textContent =
+      title +
+      (labelSuffix ? ' · ' + labelSuffix : '') +
+      (hasAudio ? '' : ' (No local audio attached)');
+
+    if (!hasAudio) {
+      audio.pause();
+      audio.removeAttribute('src');
+      audio.load();
+      $('seek').max = ep.duration || 0;
+      $('duration').textContent = fmt(ep.duration);
+      $('elapsed').textContent = '00:00';
+      $('seek').value = 0;
+      return false;
+    }
+
+    const currentSrcAttr = audio.getAttribute('data-ep-id') || '';
+    if (currentSrcAttr !== ep.id) {
+      audio.setAttribute('data-ep-id', ep.id);
+      audio.src = src;
+      $('seek').max = ep.duration || 0;
+      $('duration').textContent = fmt(ep.duration);
+      $('elapsed').textContent = '00:00';
+      $('seek').value = 0;
+    }
+    return true;
+  }
+
+  function playEpisodeAt(epIdx, startSec, opts) {
+    const ep = episodes[epIdx];
+    if (!ep) return;
+    const keepView = Boolean(opts && opts.keepView);
+    const noteId = opts && opts.noteId ? opts.noteId : '';
+    playingNoteId = keepView ? noteId : '';
+
+    const hasAudio = loadAudioForEpisode(epIdx, fmt(startSec));
+    if (!hasAudio) {
+      $('elapsed').textContent = fmt(startSec);
+      $('seek').value = Math.min(Number(startSec) || 0, Number(ep.duration) || 0);
+      showToast('No local audio attached (' + (ep.name || ep.title) + ' · ' + fmt(startSec) + ')');
+      if (keepView && workspace === 'notes') renderNotesView();
+      return;
+    }
+
+    const seekAndPlay = () => {
+      audio.currentTime = Math.max(0, Number(startSec) || 0);
+      audio.play().catch((err) => {
+        console.error(err);
+        showToast('Audio playback failed — please click Play to retry');
+      });
+      updateActiveSegment();
+    };
+
+    if (audio.readyState >= 1) {
+      seekAndPlay();
+    } else {
+      audio.addEventListener('loadedmetadata', seekAndPlay, { once: true });
+      audio.load();
+    }
+
+    if (keepView && workspace === 'notes') {
+      renderNotesView();
+    }
+  }
+
+  // ---------------- Select & Render Episode (Library View) ----------------
   function selectEpisode(i, restore) {
     if (!episodes.length) return;
     currentEpisodeIdx = Math.max(0, Math.min(episodes.length - 1, i));
@@ -709,30 +992,26 @@
     hideSelectionPopover();
 
     const ep = episodes[currentEpisodeIdx];
-    const hasAudio = Boolean(ep.audio);
-    $('play').disabled = !hasAudio;
-    $('back').disabled = !hasAudio;
-    $('forward').disabled = !hasAudio;
-    $('seek').disabled = !hasAudio;
     localStorage.setItem('karp-episode', currentEpisodeIdx);
 
     if (hasEpisodeGroups()) {
-      openGroupName = getEpisodeGroup(ep);
+      if (!openGroups) openGroups = new Set();
+      openGroups.add(getEpisodeGroup(ep));
+      saveOpenGroups(openGroups);
     }
     renderEpisodesNav();
 
-    const epDisplayTitle = ep.title || ep.name;
     if (workspace === 'library') {
       updateLibraryBreadcrumb(ep);
     }
     $('title').textContent = ep.title || ep.name;
     $('englishTitle').textContent = ep.name && ep.name !== ep.title ? ep.name : '';
-    $('meta').textContent =
-      (ep.channel ? ep.channel + '  ·  ' : '') +
-      fmt(ep.duration) +
-      '  ·  ' +
-      ep.rows.length +
-      ' segments';
+    const metaParts = [];
+    if (ep.channel) metaParts.push(ep.channel);
+    if (ep.date) metaParts.push(ep.date);
+    metaParts.push(fmt(ep.duration));
+    metaParts.push(ep.rows.length + ' segments');
+    $('meta').textContent = metaParts.join('  ·  ');
 
     const sourceLink = $('source');
     if (ep.url) {
@@ -742,15 +1021,12 @@
       sourceLink.hidden = true;
     }
 
-    $('playing').textContent = epDisplayTitle + (hasAudio ? '' : ' (No local audio attached)');
-    audio.removeAttribute('src');
-    if (hasAudio) audio.src = ep.audio;
-    else audio.load();
-    $('seek').max = ep.duration || 0;
-    $('duration').textContent = fmt(ep.duration);
-    $('elapsed').textContent = '00:00';
-    $('seek').value = 0;
+    // Only replace audio player if nothing is currently playing
+    if (playingEpisodeIdx === -1 || audio.paused) {
+      loadAudioForEpisode(currentEpisodeIdx, '');
+    }
 
+    const hasAudio = Boolean(resolveAudioUrl(ep));
     const frag = document.createDocumentFragment();
     ep.rows.forEach((r, j) => {
       const sec = el('section', 'segment');
@@ -763,7 +1039,7 @@
       time.append(Icons.el('play', 11), document.createTextNode(fmt(r.start)));
       time.type = 'button';
       time.title = hasAudio ? 'Play from ' + fmt(r.start) : 'No local audio attached';
-      time.addEventListener('click', () => playFromTimestamp(currentEpisodeIdx, r.start));
+      time.addEventListener('click', () => playEpisodeAt(currentEpisodeIdx, r.start));
 
       const actions = el('div', 'seg-actions');
       meta.append(time, el('span', 'seg-speaker', r.speaker || ''), actions);
@@ -783,39 +1059,15 @@
     closeMobileNav();
 
     if (restore) {
-      const saved = Number(localStorage.getItem('karp-scroll-' + currentEpisodeIdx) || 0);
+      const prog = store.getProgress(ep.id);
+      const saved = prog && prog.scrollY ? prog.scrollY : Number(localStorage.getItem('karp-scroll-' + currentEpisodeIdx) || 0);
       window.scrollTo(0, saved);
     } else {
       window.scrollTo(0, 0);
     }
 
+    updateActiveSegment();
     if (!$('searchBox').hidden) runEpisodeSearch();
-  }
-
-  function playFromTimestamp(epIdx, startSec) {
-    const ep = episodes[epIdx];
-    if (!ep) return;
-    if (epIdx !== currentEpisodeIdx) {
-      selectEpisode(epIdx, false);
-    }
-    if (!ep.audio) {
-      showToast('No local audio attached (jumped to ' + fmt(startSec) + ')');
-      return;
-    }
-    const seekAndPlay = () => {
-      audio.currentTime = Math.max(0, Number(startSec) || 0);
-      audio.play().catch((err) => {
-        console.error(err);
-        showToast('Audio playback failed — please try again');
-      });
-      updateActiveSegment();
-    };
-    if (audio.readyState >= 1) {
-      seekAndPlay();
-    } else {
-      audio.addEventListener('loadedmetadata', seekAndPlay, { once: true });
-      audio.play().catch(() => {});
-    }
   }
 
   function setMode(m) {
@@ -833,6 +1085,14 @@
 
   // ---------------- Audio Player Events ----------------
   function updateActiveSegment() {
+    // Only highlight reading paragraph if the playing episode matches the currently viewed Library episode
+    if (playingEpisodeIdx !== currentEpisodeIdx) {
+      if (activeSegIdx >= 0) {
+        $('segment-' + activeSegIdx)?.classList.remove('active');
+        activeSegIdx = -1;
+      }
+      return;
+    }
     const ep = episodes[currentEpisodeIdx];
     if (!ep) return;
     const rows = ep.rows;
@@ -873,8 +1133,10 @@
   });
   $('play').onclick = () => (audio.paused ? audio.play().catch(console.error) : audio.pause());
   $('back').onclick = () => (audio.currentTime = Math.max(0, audio.currentTime - 15));
-  $('forward').onclick = () =>
-    (audio.currentTime = Math.min(audio.duration || episodes[currentEpisodeIdx].duration, audio.currentTime + 15));
+  $('forward').onclick = () => {
+    const ep = episodes[playingEpisodeIdx >= 0 ? playingEpisodeIdx : currentEpisodeIdx];
+    audio.currentTime = Math.min(audio.duration || (ep ? ep.duration : 0), audio.currentTime + 15);
+  };
   $('seek').oninput = () => (audio.currentTime = Number($('seek').value));
   $('speed').onchange = () => (audio.playbackRate = parseFloat($('speed').value));
 
@@ -915,12 +1177,18 @@
     () => {
       if (workspace !== 'library') return;
       const max = document.documentElement.scrollHeight - window.innerHeight;
-      $('progressText').textContent =
-        Math.round(Math.max(0, Math.min(1, window.scrollY / Math.max(max, 1))) * 100) + '% read';
+      const pct = Math.round(Math.max(0, Math.min(1, window.scrollY / Math.max(max, 1))) * 100);
+      $('progressText').textContent = pct + '% read';
       clearTimeout(scrollTimer);
       scrollTimer = setTimeout(() => {
+        const ep = episodes[currentEpisodeIdx];
+        if (!ep) return;
         localStorage.setItem('karp-scroll-' + currentEpisodeIdx, window.scrollY);
-      }, 200);
+        store.setProgress(ep.id, window.scrollY, pct);
+        // Update sidebar progress meta quietly without full tree rebuild
+        const activeMeta = $('episodes').querySelector('.tree-child.active .tree-child-meta');
+        if (activeMeta) activeMeta.textContent = buildEpisodeMetaText(ep);
+      }, 350);
     },
     { passive: true }
   );
@@ -998,6 +1266,10 @@
     if (!popover.hidden && !popover.contains(ev.target)) {
       hideSelectionPopover();
     }
+    if (openMoreMenuNoteId && !ev.target.closest('.note-more-wrap')) {
+      openMoreMenuNoteId = null;
+      document.querySelectorAll('.note-more-menu').forEach((m) => (m.hidden = true));
+    }
   });
   window.addEventListener(
     'scroll',
@@ -1054,6 +1326,17 @@
   };
 
   // ---------------- Notes Workspace ----------------
+  function applyNotesDensity(density) {
+    notesDensity = density === 'compact' ? 'compact' : 'cozy';
+    localStorage.setItem('deepread-notes-density', notesDensity);
+    $('densityCozyBtn').classList.toggle('active', notesDensity === 'cozy');
+    $('densityCompactBtn').classList.toggle('active', notesDensity === 'compact');
+    $('notesList').classList.toggle('is-compact', notesDensity === 'compact');
+  }
+  $('densityCozyBtn').onclick = () => applyNotesDensity('cozy');
+  $('densityCompactBtn').onclick = () => applyNotesDensity('compact');
+  applyNotesDensity(notesDensity);
+
   function getFilteredNotes() {
     const all = store.getNotes();
     const q = notesFilter.query.trim().toLowerCase();
@@ -1187,7 +1470,7 @@
           og.append(allInGroup);
         }
         eps.forEach((e) => {
-          const opt = el('option', '', e.title || e.name);
+          const opt = el('option', '', e.name || e.title);
           opt.value = e.id;
           validVals.add(e.id);
           og.append(opt);
@@ -1196,17 +1479,16 @@
       });
     } else {
       episodes.forEach((e) => {
-        const opt = el('option', '', e.title || e.name);
+        const opt = el('option', '', e.name || e.title);
         opt.value = e.id;
         validVals.add(e.id);
         sel.append(opt);
       });
     }
 
-    // Include orphaned episodes from imported/backed-up notes
     store.getNotes().forEach((n) => {
       if (n.episodeId && !validVals.has(n.episodeId)) {
-        const opt = el('option', '', n.episodeTitle || n.episodeName || n.episodeId);
+        const opt = el('option', '', n.episodeName || n.episodeTitle || n.episodeId);
         opt.value = n.episodeId;
         validVals.add(n.episodeId);
         sel.append(opt);
@@ -1234,7 +1516,7 @@
         label = 'Folder: ' + notesFilter.episodeId.slice(6);
       } else {
         const ep = episodes.find((e) => e.id === notesFilter.episodeId);
-        label = 'Episode: ' + (ep ? ep.title || ep.name : notesFilter.episodeId);
+        label = 'Episode: ' + (ep ? ep.name || ep.title : notesFilter.episodeId);
       }
       chips.push({
         label,
@@ -1269,12 +1551,44 @@
     });
   }
 
-  function jumpToNoteSource(note, autoPlay) {
+  // P0: Direct in-place audio playback inside Notes workspace (never leaves Notes!)
+  function playNoteAudioInPlace(note) {
     const epIdx = episodes.findIndex((e) => e.id === note.episodeId);
     if (epIdx === -1) {
       showToast('Original episode not found in current library');
       return;
     }
+    playEpisodeAt(epIdx, note.start, { keepView: true, noteId: note.id });
+  }
+
+  // P1: Jump to source paragraph & capture full return snapshot for bidirectional navigation
+  function jumpToNoteSource(note) {
+    const epIdx = episodes.findIndex((e) => e.id === note.episodeId);
+    if (epIdx === -1) {
+      showToast('Original episode not found in current library');
+      return;
+    }
+
+    let returnLabel = 'Back to Notes';
+    if (notesFilter.query.trim()) {
+      returnLabel = 'Back to “' + notesFilter.query.trim() + '” results';
+    } else if (notesFilter.view === 'collection' && notesFilter.collectionId) {
+      const col = store.getCollection(notesFilter.collectionId);
+      if (col) returnLabel = 'Back to ' + col.name;
+    } else if (notesFilter.tag) {
+      returnLabel = 'Back to #' + notesFilter.tag;
+    } else if (notesFilter.view === 'highlights') {
+      returnLabel = 'Back to Highlights';
+    }
+
+    notesReturnSnapshot = {
+      filter: Object.assign({}, notesFilter),
+      scrollY: window.scrollY,
+      expandedNoteIds: Array.from(expandedNoteIds),
+      noteId: note.id,
+      label: returnLabel
+    };
+
     setWorkspace('library');
     selectEpisode(epIdx, false);
     const segIdx = store.findParagraphIndex(episodes[epIdx], note);
@@ -1286,12 +1600,8 @@
         void segEl.offsetWidth;
         segEl.classList.add('jump-flash');
       }
-      if (autoPlay) {
-        playFromTimestamp(epIdx, episodes[epIdx].rows[segIdx].start);
-      }
     } else {
       showToast('Opened episode (exact paragraph not matched)');
-      if (autoPlay) playFromTimestamp(epIdx, note.start);
     }
   }
 
@@ -1343,6 +1653,7 @@
 
     const container = $('notesList');
     container.replaceChildren();
+    container.classList.toggle('is-compact', notesDensity === 'compact');
 
     if (!list.length) {
       const empty = el('div', 'empty-state');
@@ -1367,7 +1678,7 @@
     }
 
     list.forEach((note) => {
-      const item = el('article', 'note-item');
+      const item = el('article', 'note-item' + (playingNoteId === note.id ? ' is-playing' : ''));
       item.dataset.noteId = note.id;
 
       const top = el('div', 'note-item-top');
@@ -1408,8 +1719,10 @@
         });
         main.append(composer);
       } else {
+        // 1. Personal thought (primary visual focus)
         if (note.content) {
           main.append(el('p', 'note-body', note.content));
+          // 2. Linked quote excerpt
           if (note.selectedText) {
             main.append(el('blockquote', 'note-quote-inline', note.selectedText));
           }
@@ -1417,6 +1730,7 @@
           main.append(el('blockquote', 'note-body-empty', note.selectedText || '(Empty excerpt)'));
         }
 
+        // Expandable full bilingual context
         const isExpanded = expandedNoteIds.has(note.id);
         if (isExpanded && (note.enParagraph || note.zhParagraph)) {
           const ctx = el('div', 'note-context-expand');
@@ -1433,8 +1747,9 @@
           main.append(ctx);
         }
 
+        // 3. Source episode, speaker & in-place audio timestamp
         const metaRow = el('div', 'note-meta-row');
-        const epTitle = note.episodeTitle || note.episodeName || note.episodeId;
+        const epTitle = note.episodeName || note.episodeTitle || note.episodeId;
         metaRow.append(el('span', 'note-ep-label', epTitle));
         if (note.speaker) {
           metaRow.append(el('span', 'note-meta-dot', '·'), el('span', '', note.speaker));
@@ -1443,17 +1758,19 @@
         const timeBtn = el('button', 'timestamp');
         timeBtn.append(Icons.el('play', 11), document.createTextNode(fmt(note.start)));
         timeBtn.type = 'button';
-        timeBtn.title = 'Jump to timestamp and play audio';
-        timeBtn.onclick = () => jumpToNoteSource(note, true);
+        timeBtn.title = 'Play audio in Notes at ' + fmt(note.start);
+        timeBtn.onclick = () => playNoteAudioInPlace(note);
         metaRow.append(timeBtn);
 
         const jumpBtn = el('button', 'note-jump-btn');
         jumpBtn.append(document.createTextNode('Source'), Icons.el('arrowUpRight', 13));
         jumpBtn.type = 'button';
-        jumpBtn.onclick = () => jumpToNoteSource(note, false);
+        jumpBtn.title = 'Jump to paragraph in Library';
+        jumpBtn.onclick = () => jumpToNoteSource(note);
         metaRow.append(jumpBtn);
         main.append(metaRow);
 
+        // 4. Collections & tags
         if (note.collectionIds.length || note.tags.length) {
           const badgeRow = el('div', 'note-badges-row');
           note.collectionIds.forEach((cid) => {
@@ -1483,6 +1800,7 @@
           main.append(badgeRow);
         }
 
+        // 5. Minimal primary actions + overflow menu for Edit/Delete
         const actRow = el('div', 'note-actions-row');
         const leftActs = el('div', 'note-actions-left');
 
@@ -1501,18 +1819,6 @@
           leftActs.append(expBtn);
         }
 
-        const editBtn = el('button', 'note-action-link');
-        editBtn.append(
-          Icons.el('edit', 13),
-          document.createTextNode(note.content ? 'Edit' : 'Add note')
-        );
-        editBtn.type = 'button';
-        editBtn.onclick = () => {
-          editingNoteInListId = note.id;
-          renderNotesView();
-        };
-        leftActs.append(editBtn);
-
         const starBtn = el('button', 'note-action-link' + (note.isStarred ? ' starred' : ''));
         starBtn.append(
           Icons.el(note.isStarred ? 'bookmarkFilled' : 'bookmark', 13),
@@ -1524,20 +1830,53 @@
         };
         leftActs.append(starBtn);
 
-        const delBtn = el('button', 'note-action-link danger');
-        delBtn.append(Icons.el('trash', 13), document.createTextNode('Delete'));
-        delBtn.type = 'button';
-        delBtn.onclick = () => {
+        const rightActs = el('div', 'note-actions-right');
+        rightActs.append(el('span', 'note-time-stamp', formatDateTime(note.updatedAt)));
+
+        const moreWrap = el('div', 'note-more-wrap');
+        const moreBtn = el('button', 'tool-icon-btn');
+        moreBtn.type = 'button';
+        moreBtn.setAttribute('aria-label', 'More actions');
+        moreBtn.title = 'More actions';
+        moreBtn.append(Icons.el('more', 15));
+
+        const menu = el('div', 'note-more-menu');
+        menu.hidden = openMoreMenuNoteId !== note.id;
+
+        const editItem = el('button', 'note-more-item');
+        editItem.type = 'button';
+        editItem.append(
+          Icons.el('edit', 13),
+          document.createTextNode(note.content ? 'Edit note' : 'Add thought')
+        );
+        editItem.onclick = () => {
+          openMoreMenuNoteId = null;
+          editingNoteInListId = note.id;
+          renderNotesView();
+        };
+
+        const delItem = el('button', 'note-more-item danger');
+        delItem.type = 'button';
+        delItem.append(Icons.el('trash', 13), document.createTextNode('Delete'));
+        delItem.onclick = () => {
+          openMoreMenuNoteId = null;
           if (confirm('Delete this note?')) {
             store.deleteNote(note.id);
             selectedNoteIds.delete(note.id);
             showToast('Deleted');
           }
         };
-        leftActs.append(delBtn);
 
-        const rightActs = el('div', 'note-actions-right');
-        rightActs.append(el('span', 'note-time-stamp', formatDateTime(note.updatedAt)));
+        menu.append(editItem, delItem);
+        moreBtn.onclick = (ev) => {
+          ev.stopPropagation();
+          const willOpen = openMoreMenuNoteId !== note.id;
+          openMoreMenuNoteId = willOpen ? note.id : null;
+          document.querySelectorAll('.note-more-menu').forEach((m) => (m.hidden = true));
+          menu.hidden = !willOpen;
+        };
+        moreWrap.append(moreBtn, menu);
+        rightActs.append(moreWrap);
 
         actRow.append(leftActs, rightActs);
         main.append(actRow);
@@ -1735,12 +2074,24 @@
   // ---------------- Backup & Restore Modal ----------------
   function refreshBackupSummary() {
     const state = store.getState();
+    const info = store.getStorageInfo();
     $('backupSummary').textContent =
-      'Local storage: ' +
+      (info.backendMode === 'sqlite' ? 'Local SQLite: ' : 'Browser cache: ') +
       state.notes.length +
       (state.notes.length === 1 ? ' note · ' : ' notes · ') +
       state.collections.length +
       (state.collections.length === 1 ? ' collection' : ' collections');
+
+    if (info.backendMode === 'sqlite') {
+      $('backupStorageDesc').textContent =
+        'Notes are persisted in your local SQLite database (' +
+        info.dbPath +
+        ') with automatic rolling JSON snapshots in user_data/backups/.';
+    } else {
+      $('backupStorageDesc').textContent =
+        'Currently running in browser-only mode (localStorage). Start the local server with `python3 server.py` for durable SQLite file persistence and automatic disk backups.';
+    }
+    $('retrySyncBtn').hidden = info.syncStatus !== 'error';
   }
 
   $('openBackupBtn').onclick = () => {
@@ -1749,8 +2100,17 @@
     openModal('backupModal');
   };
 
-  $('downloadBackupBtn').onclick = () => {
+  $('retrySyncBtn').onclick = async () => {
+    const ok = await store.retrySync();
+    refreshBackupSummary();
+    showToast(ok ? 'Synced to local SQLite database' : 'Sync failed — check server.py');
+  };
+
+  $('downloadBackupBtn').onclick = async () => {
     const name = 'podcast-deepread-notes-' + new Date().toISOString().slice(0, 10) + '.json';
+    try {
+      await store.triggerServerBackup();
+    } catch {}
     downloadFile(name, store.exportBackupJson(), 'application/json;charset=utf-8');
     showToast('Backup exported');
   };
@@ -1779,7 +2139,7 @@
         }
       }
 
-      const res = store.importBackup(text, restoreMode);
+      const res = await store.importBackup(text, restoreMode);
       refreshBackupSummary();
       $('restoreStatus').textContent =
         res.mode === 'replace'
@@ -1812,25 +2172,64 @@
     }
   });
 
-  // ---------------- Global Keyboard Shortcuts (⌘K & Esc) ----------------
+  // ---------------- Global Keyboard Shortcuts (⌘K, N, Esc) ----------------
   document.addEventListener('keydown', (ev) => {
     if ((ev.metaKey || ev.ctrlKey) && ev.key.toLowerCase() === 'k') {
       ev.preventDefault();
       triggerQuickSearch();
       return;
     }
-    if (ev.key !== 'Escape') return;
-    ['backupModal', 'exportModal', 'collectionModal'].forEach((id) => {
-      if (!$(id).hidden) closeModal(id);
-    });
+
+    const tag = ev.target && ev.target.tagName ? ev.target.tagName.toLowerCase() : '';
+    const isTyping =
+      tag === 'input' ||
+      tag === 'textarea' ||
+      tag === 'select' ||
+      (ev.target && ev.target.isContentEditable);
+
+    if (!isTyping && !ev.metaKey && !ev.ctrlKey && !ev.altKey && ev.key.toLowerCase() === 'n') {
+      if (workspace === 'library') {
+        ev.preventDefault();
+        const targetIdx = activeSegIdx >= 0 ? activeSegIdx : findCenterVisibleSegmentIdx();
+        requestAnimationFrame(() => openComposerForSegment(targetIdx, '', '', null));
+        return;
+      }
+    }
+
+    if (ev.key === 'Escape') {
+      if (openMoreMenuNoteId) {
+        openMoreMenuNoteId = null;
+        document.querySelectorAll('.note-more-menu').forEach((m) => (m.hidden = true));
+      }
+      ['backupModal', 'exportModal', 'collectionModal'].forEach((id) => {
+        if (!$(id).hidden) closeModal(id);
+      });
+    }
   });
 
-  // ---------------- Initial Boot ----------------
+  // ---------------- Initial Boot & Async SQLite Hydration ----------------
   $('notesCountBadge').textContent = String(store.getNotes().length);
+  renderStorageStatus(store.getStorageInfo());
   renderEpisodesNav();
   const savedEp = Math.max(
     0,
     Math.min(episodes.length - 1, Number(localStorage.getItem('karp-episode') || 0))
   );
   selectEpisode(savedEp, true);
+
+  store.initRemote().then(({ backendMode, migrated }) => {
+    if (backendMode === 'sqlite') {
+      // Refresh audio URL to use /api/audio?id=... if needed
+      if (playingEpisodeIdx >= 0 && audio.paused) {
+        loadAudioForEpisode(playingEpisodeIdx, '');
+      }
+      if (migrated && (migrated.notesAdded > 0 || migrated.collectionsAdded > 0)) {
+        showToast(
+          'Migrated ' +
+            migrated.notesAdded +
+            ' notes to local SQLite database'
+        );
+      }
+    }
+  });
 })();
