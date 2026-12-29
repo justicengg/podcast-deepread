@@ -1,0 +1,10 @@
+data.js
+library/
+.DS_Store
+__pycache__/
+*.m4a
+*.mp3
+*.wav
+*.mp4
+*.srt
+transcript*
