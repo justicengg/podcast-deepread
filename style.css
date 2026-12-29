@@ -158,11 +158,12 @@ aside {
   display: flex;
   flex-direction: column;
   padding: 14px 12px 12px;
-  overflow-y: auto;
+  overflow: hidden;
   z-index: 20;
 }
 
 .brand-row {
+  flex-shrink: 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -212,6 +213,7 @@ aside {
 }
 
 .sidebar-search {
+  flex-shrink: 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -254,6 +256,7 @@ aside {
 }
 
 .nav-group {
+  flex-shrink: 0;
   display: grid;
   gap: 2px;
   margin-bottom: 20px;
@@ -327,8 +330,11 @@ nav#episodes button.active .quiet-count {
 }
 
 .sidebar-pane {
-  flex: 1;
+  flex: 1 1 0;
   min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding-bottom: 12px;
 }
 
 .section-label-row {
@@ -592,8 +598,11 @@ nav#episodes button.tree-child:hover:not(.active)::before {
 
 /* Sidebar footer */
 .side-foot {
-  margin-top: auto;
-  padding: 12px 0 0;
+  flex-shrink: 0;
+  margin-top: 0;
+  padding: 10px 0 0;
+  border-top: 1px solid var(--rule);
+  background: var(--side);
 }
 
 .side-foot-btn {
