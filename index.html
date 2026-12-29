@@ -1,7 +1,389 @@
-<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Podcast DeepRead · 精读文库</title><link rel="stylesheet" href="style.css"></head>
-<body><aside id="sidebar"><div class="brand"><span class="mark">D</span><div>精读文库<small>PODCAST DEEPREAD</small></div></div><div class="collection"><div class="eyebrow">PODCAST COLLECTION</div><h2>DeepRead</h2><p id="collectionSummary"></p></div><nav id="episodes"></nav><div class="side-foot"><span id="collectionStats"></span><br>本地原声与双语全文</div></aside>
-<main><header class="toolbar"><button id="menu" aria-label="目录">☰</button><span class="crumb">精读文库 <span> / </span> <span id="crumb"></span></span><div class="tools"><button id="searchBtn" title="搜索当前访谈">⌕ <span>搜索</span></button><button id="small" aria-label="减小字号">A−</button><button id="large" aria-label="增大字号">A+</button><select id="theme" aria-label="阅读主题"><option value="paper">纸色</option><option value="white">浅色</option><option value="dark">夜间</option></select><button id="focus" title="专注模式">◫</button></div></header>
-<div id="searchBox" hidden><input id="query" placeholder="搜索中英文内容…" type="search"><span id="matches"></span><button id="prevMatch">↑</button><button id="nextMatch">↓</button><button id="closeSearch">关闭</button></div>
-<article><section class="intro"><div class="eyebrow" id="meta"></div><h1 id="title"></h1><p id="englishTitle"></p><div class="intro-foot"><a id="source" target="_blank" rel="noopener">原始访谈 ↗</a><span>中文为机器译文 · 原声可回听</span></div></section><div class="columnbar"><div class="modes"><button data-mode="both" class="selected">双语</button><button data-mode="en">English</button><button data-mode="zh">中文</button></div><div class="labels"><span>ENGLISH</span><span>简体中文</span></div><span id="progressText"></span></div><div id="reading"></div></article></main>
-<footer class="player"><button id="back" aria-label="后退十五秒">↶<small>15</small></button><button id="play" aria-label="播放">▶</button><button id="forward" aria-label="前进十五秒">↷<small>15</small></button><div class="player-info"><div id="playing"></div><div class="timeline"><span id="elapsed">00:00</span><input id="seek" type="range" min="0" value="0" step="0.1" aria-label="播放进度"><span id="duration">00:00</span></div></div><select id="speed" aria-label="播放速度"><option>.75×</option><option selected>1×</option><option>1.25×</option><option>1.5×</option><option>2×</option></select><label class="follow"><input type="checkbox" id="follow"> 跟随原声</label><audio id="audio" preload="metadata"></audio></footer>
-<script src="demo-data.js"></script><script src="data.js"></script><script src="app.js"></script></body></html>
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Podcast DeepRead</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23171717'/%3E%3Ctext x='50%25' y='54%25' dominant-baseline='middle' text-anchor='middle' fill='%23ffffff' font-family='Georgia,serif' font-size='36'%3ED%3C/text%3E%3C/svg%3E">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <aside id="sidebar" aria-label="Primary navigation">
+    <div class="brand-row">
+      <div class="brand">
+        <span class="mark" aria-hidden="true">D</span>
+        <span class="brand-name">DeepRead</span>
+      </div>
+      <button id="focus" class="side-collapse-btn" title="Toggle sidebar" aria-label="Toggle sidebar">
+        <span data-icon="focus" data-size="16"></span>
+      </button>
+    </div>
+
+    <button id="sidebarSearchBtn" class="sidebar-search" type="button" aria-label="Search">
+      <span class="sidebar-search-left">
+        <span data-icon="search" data-size="14"></span>
+        <span>Search…</span>
+      </span>
+      <kbd class="kbd-hint">⌘K</kbd>
+    </button>
+
+    <div class="nav-group">
+      <button id="navLibrary" class="nav-item active" role="tab" aria-selected="true" data-workspace="library">
+        <span class="nav-ico" data-icon="library" data-size="16"></span>
+        <span class="nav-label">Library</span>
+      </button>
+      <button id="navNotes" class="nav-item" role="tab" aria-selected="false" data-workspace="notes">
+        <span class="nav-ico" data-icon="notes" data-size="16"></span>
+        <span class="nav-label">Notes</span>
+        <span id="notesCountBadge" class="quiet-count">0</span>
+      </button>
+    </div>
+
+    <div id="sidebarLibraryPane" class="sidebar-pane">
+      <div class="section-label-row">
+        <span class="section-label">Episodes</span>
+        <span id="collectionSummary" class="section-meta"></span>
+      </div>
+      <nav id="episodes" aria-label="Episodes"></nav>
+    </div>
+
+    <div id="sidebarNotesPane" class="sidebar-pane" hidden>
+      <div class="side-section">
+        <div class="section-label-row">
+          <span class="section-label">Views</span>
+        </div>
+        <button class="side-link active" data-notes-view="all">
+          <span class="side-link-left">
+            <span class="nav-ico" data-icon="notes" data-size="15"></span>
+            <span class="side-link-name">All notes</span>
+          </span>
+          <span class="quiet-count" id="countAllNotes">0</span>
+        </button>
+        <button class="side-link" data-notes-view="highlights">
+          <span class="side-link-left">
+            <span class="nav-ico" data-icon="bookmark" data-size="15"></span>
+            <span class="side-link-name">Highlights</span>
+          </span>
+          <span class="quiet-count" id="countHighlights">0</span>
+        </button>
+      </div>
+
+      <div class="side-section">
+        <div class="section-label-row">
+          <span class="section-label">Collections</span>
+          <button id="newCollectionBtn" class="icon-action-btn" title="New collection" aria-label="New collection">
+            <span data-icon="plus" data-size="14"></span>
+          </button>
+        </div>
+        <div id="collectionsList" class="side-list"></div>
+      </div>
+
+      <div class="side-section" id="tagsSection" hidden>
+        <div class="section-label-row">
+          <span class="section-label">Tags</span>
+        </div>
+        <div id="sidebarTags" class="side-tags"></div>
+      </div>
+    </div>
+
+    <div class="side-foot">
+      <button id="openBackupBtn" class="side-foot-btn">
+        <span class="nav-ico" data-icon="backup" data-size="15"></span>
+        <span>Backup &amp; restore</span>
+      </button>
+      <div id="collectionStats" class="side-stats"></div>
+    </div>
+  </aside>
+
+  <div id="sidebarBackdrop" hidden></div>
+
+  <main>
+    <header class="toolbar">
+      <div class="toolbar-left">
+        <button id="menu" class="tool-icon-btn" aria-label="Open navigation">
+          <span data-icon="menu" data-size="18"></span>
+        </button>
+        <button id="expandSidebarBtn" class="tool-icon-btn expand-sidebar-btn" title="Show sidebar" aria-label="Show sidebar">
+          <span data-icon="focus" data-size="16"></span>
+        </button>
+        <span class="crumb">
+          <span id="crumbRoot" class="crumb-root">Library</span>
+          <span class="crumb-sep">/</span>
+          <span id="crumb" class="crumb-cur"></span>
+        </span>
+      </div>
+      <div class="tools">
+        <button id="searchBtn" class="tool-icon-btn mobile-search-btn" title="Search episode (⌘K)" aria-label="Search episode">
+          <span data-icon="search" data-size="15"></span>
+        </button>
+        <div class="tool-seg" aria-label="Font size">
+          <button id="small" class="tool-btn" aria-label="Decrease font size">A−</button>
+          <button id="large" class="tool-btn" aria-label="Increase font size">A+</button>
+        </div>
+        <select id="theme" class="theme-select" aria-label="Reading theme">
+          <option value="paper">Paper</option>
+          <option value="white">Light</option>
+          <option value="dark">Dark</option>
+        </select>
+      </div>
+    </header>
+
+    <div id="searchBox" hidden>
+      <span class="search-inline-ico" data-icon="search" data-size="15"></span>
+      <input id="query" placeholder="Search current episode…" type="search">
+      <span id="matches"></span>
+      <button id="prevMatch" class="tool-icon-btn" aria-label="Previous match">
+        <span data-icon="chevronUp" data-size="15"></span>
+      </button>
+      <button id="nextMatch" class="tool-icon-btn" aria-label="Next match">
+        <span data-icon="chevronDown" data-size="15"></span>
+      </button>
+      <button id="closeSearch" class="quiet-btn">Close</button>
+    </div>
+
+    <section id="libraryView">
+      <article>
+        <section class="intro">
+          <div class="intro-meta" id="meta"></div>
+          <h1 id="title"></h1>
+          <p id="englishTitle"></p>
+          <div class="intro-foot">
+            <a id="source" class="source-link" target="_blank" rel="noopener">
+              <span>Original interview</span>
+              <span data-icon="arrowUpRight" data-size="13"></span>
+            </a>
+            <span class="intro-tip">Select any text to highlight, save, or take a note</span>
+          </div>
+        </section>
+        <div class="columnbar">
+          <div class="underline-tabs" role="tablist" aria-label="Reading mode">
+            <button data-mode="both" class="utab selected" role="tab">Bilingual</button>
+            <button data-mode="en" class="utab" role="tab">English</button>
+            <button data-mode="zh" class="utab" role="tab">Chinese</button>
+          </div>
+          <div class="columnbar-right">
+            <span id="progressText">0% read</span>
+          </div>
+        </div>
+        <div id="reading"></div>
+      </article>
+    </section>
+
+    <section id="notesView" hidden>
+      <div class="notes-shell">
+        <header class="notes-header">
+          <div>
+            <div class="intro-meta" id="notesEyebrow">NOTES</div>
+            <h1 id="notesHeading">All notes</h1>
+            <p id="notesSubheading" class="notes-subheading"></p>
+          </div>
+          <div class="notes-header-actions" id="collectionActions" hidden>
+            <button id="editCollectionBtn" class="quiet-btn">Edit</button>
+            <button id="deleteCollectionBtn" class="quiet-btn danger-text">Delete</button>
+          </div>
+        </header>
+
+        <div class="notes-controls">
+          <div class="notes-search-wrap">
+            <span class="search-glyph" data-icon="search" data-size="15"></span>
+            <input id="notesSearch" type="search" placeholder="Search notes, quotes, speakers, tags…">
+          </div>
+          <div class="notes-filters">
+            <select id="notesEpisodeFilter" aria-label="Filter by episode">
+              <option value="">All episodes</option>
+            </select>
+            <select id="notesSort" aria-label="Sort notes">
+              <option value="updatedAt-desc">Recently edited</option>
+              <option value="createdAt-desc">Newest first</option>
+              <option value="createdAt-asc">Oldest first</option>
+            </select>
+            <button id="toggleSelectModeBtn" class="quiet-btn">Select</button>
+            <button id="exportMarkdownBtn" class="primary-btn">
+              <span data-icon="download" data-size="14"></span>
+              <span>Export</span>
+            </button>
+          </div>
+        </div>
+
+        <div id="activeFilterChips" class="active-filter-chips" hidden></div>
+
+        <div id="bulkBar" class="bulk-bar" hidden>
+          <span id="bulkCount">0 selected</span>
+          <div class="bulk-actions">
+            <button id="bulkSelectAllBtn" class="quiet-btn">Select all</button>
+            <button id="bulkExportBtn" class="primary-btn">Export selected</button>
+            <button id="bulkCancelBtn" class="quiet-btn">Cancel</button>
+          </div>
+        </div>
+
+        <div id="notesList" class="notes-list"></div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="player">
+    <div class="player-controls">
+      <button id="back" class="transport-btn" aria-label="Back 15 seconds" title="Back 15s">
+        <span data-icon="back15" data-size="18"></span>
+      </button>
+      <button id="play" class="play-btn" aria-label="Play">
+        <span data-icon="play" data-size="15"></span>
+      </button>
+      <button id="forward" class="transport-btn" aria-label="Forward 15 seconds" title="Forward 15s">
+        <span data-icon="forward15" data-size="18"></span>
+      </button>
+    </div>
+    <div class="player-info">
+      <div class="player-title-row">
+        <span id="playing"></span>
+        <span class="player-time">
+          <span id="elapsed">00:00</span>
+          <span class="time-sep">/</span>
+          <span id="duration">00:00</span>
+        </span>
+      </div>
+      <input id="seek" class="scrubber" type="range" min="0" value="0" step="0.1" aria-label="Playback position">
+    </div>
+    <div class="player-right">
+      <select id="speed" class="speed-select" aria-label="Playback speed">
+        <option value="0.75">0.75×</option>
+        <option value="1" selected>1.0×</option>
+        <option value="1.25">1.25×</option>
+        <option value="1.5">1.5×</option>
+        <option value="2">2.0×</option>
+      </select>
+      <label class="follow"><input type="checkbox" id="follow"> <span>Follow audio</span></label>
+    </div>
+    <audio id="audio" preload="metadata"></audio>
+  </footer>
+
+  <!-- Floating selection toolbar -->
+  <div id="selectionPopover" class="selection-popover" hidden role="toolbar" aria-label="Selection actions">
+    <button id="selHighlightBtn" type="button">
+      <span data-icon="highlight" data-size="14"></span>
+      <span>Highlight</span>
+    </button>
+    <span class="pop-divider"></span>
+    <button id="selNoteBtn" type="button">
+      <span data-icon="noteAdd" data-size="14"></span>
+      <span>Note</span>
+    </button>
+    <span class="pop-divider"></span>
+    <button id="selBookmarkBtn" type="button">
+      <span data-icon="bookmark" data-size="14"></span>
+      <span>Save</span>
+    </button>
+  </div>
+
+  <!-- Collection create/edit modal -->
+  <div id="collectionModal" class="modal-backdrop" hidden>
+    <div class="modal-dialog" role="dialog" aria-modal="true" aria-labelledby="collectionModalTitle">
+      <div class="modal-head">
+        <h3 id="collectionModalTitle">New collection</h3>
+        <button class="tool-icon-btn" data-close-modal="collectionModal" aria-label="Close">
+          <span data-icon="close" data-size="16"></span>
+        </button>
+      </div>
+      <form id="collectionForm" class="modal-body">
+        <label class="field-label">
+          <span>Name</span>
+          <input id="collectionNameInput" type="text" placeholder="e.g. Technical Sovereignty, AI & Organizations" maxlength="60" required>
+        </label>
+        <label class="field-label">
+          <span>Description (optional)</span>
+          <textarea id="collectionDescInput" rows="3" placeholder="What question or theme does this collection explore?"></textarea>
+        </label>
+        <div class="modal-foot">
+          <button type="button" class="quiet-btn" data-close-modal="collectionModal">Cancel</button>
+          <button type="submit" class="primary-btn">Save collection</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Markdown export modal -->
+  <div id="exportModal" class="modal-backdrop" hidden>
+    <div class="modal-dialog modal-wide" role="dialog" aria-modal="true" aria-labelledby="exportModalTitle">
+      <div class="modal-head">
+        <h3 id="exportModalTitle">Export Markdown</h3>
+        <button class="tool-icon-btn" data-close-modal="exportModal" aria-label="Close">
+          <span data-icon="close" data-size="16"></span>
+        </button>
+      </div>
+      <div class="modal-body">
+        <div class="export-options">
+          <label class="checkbox-label">
+            <input type="checkbox" id="exportIncludeContext" checked>
+            <span>Include full bilingual context (collapsible)</span>
+          </label>
+          <label class="checkbox-label">
+            <input type="checkbox" id="exportIncludeMeta" checked>
+            <span>Include source, link, timestamp &amp; tags</span>
+          </label>
+        </div>
+        <textarea id="exportPreview" class="export-preview" readonly aria-label="Markdown preview"></textarea>
+        <div class="modal-foot">
+          <span id="exportStats" class="modal-hint"></span>
+          <div class="modal-foot-btns">
+            <button type="button" id="copyMarkdownBtn" class="quiet-btn">
+              <span data-icon="copy" data-size="13"></span>
+              <span>Copy</span>
+            </button>
+            <button type="button" id="downloadMarkdownBtn" class="primary-btn">
+              <span data-icon="download" data-size="13"></span>
+              <span>Download .md</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Backup & Restore modal -->
+  <div id="backupModal" class="modal-backdrop" hidden>
+    <div class="modal-dialog" role="dialog" aria-modal="true" aria-labelledby="backupModalTitle">
+      <div class="modal-head">
+        <h3 id="backupModalTitle">Backup &amp; restore</h3>
+        <button class="tool-icon-btn" data-close-modal="backupModal" aria-label="Close">
+          <span data-icon="close" data-size="16"></span>
+        </button>
+      </div>
+      <div class="modal-body">
+        <p class="backup-desc">All notes, highlights, bookmarks, and collections are stored locally in this browser. Export a JSON backup periodically to keep a portable copy.</p>
+        <div class="backup-block">
+          <div class="backup-block-title">Export backup</div>
+          <p id="backupSummary" class="modal-hint"></p>
+          <button type="button" id="downloadBackupBtn" class="primary-btn">
+            <span data-icon="download" data-size="13"></span>
+            <span>Export JSON</span>
+          </button>
+        </div>
+        <div class="backup-block">
+          <div class="backup-block-title">Restore from backup</div>
+          <div class="radio-row">
+            <label class="checkbox-label">
+              <input type="radio" name="restoreMode" value="merge" checked>
+              <span>Merge (keep existing, update newer edits)</span>
+            </label>
+            <label class="checkbox-label">
+              <input type="radio" name="restoreMode" value="replace">
+              <span>Replace (overwrite all local notes &amp; collections)</span>
+            </label>
+          </div>
+          <input type="file" id="restoreFileInput" accept=".json,application/json" hidden>
+          <button type="button" id="chooseRestoreFileBtn" class="quiet-btn">Choose JSON file…</button>
+          <p id="restoreStatus" class="modal-hint"></p>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast" hidden role="status" aria-live="polite"></div>
+
+  <script src="demo-data.js"></script>
+  <script src="data.js"></script>
+  <script src="icons.js"></script>
+  <script src="store.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
