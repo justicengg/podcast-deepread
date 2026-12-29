@@ -54,3 +54,7 @@ Audio, transcripts, and imported data stay on your machine. This repository cont
 ## License
 
 MIT.
+
+## Podcast transcription skill
+
+The [podcast-deep-reader skill](skills/podcast-deep-reader/SKILL.md) covers authorized audio acquisition, local Whisper transcription, timestamped exports, translation batches, and reader import. It can be copied into an agent's skill directory or used directly from this repository. Translation uses the agent or a configured translation model; the supplied CLI handles deterministic audio and document processing.

@@ -8,3 +8,10 @@ __pycache__/
 *.mp4
 *.srt
 transcript*
+.venv/
+raw.json
+source.json
+reading_groups.json
+translations.json
+translation_cache.json
+validation.json
