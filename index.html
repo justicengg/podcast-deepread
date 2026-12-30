@@ -9,23 +9,18 @@
 </head>
 <body>
   <aside id="sidebar" aria-label="Primary navigation">
-    <div class="brand-row">
-      <div class="brand">
-        <span class="mark" aria-hidden="true">D</span>
-        <span class="brand-name">DeepRead</span>
-      </div>
+    <div class="sidebar-top-row">
+      <button id="sidebarSearchBtn" class="sidebar-search" type="button" aria-label="Search">
+        <span class="sidebar-search-left">
+          <span data-icon="search" data-size="14"></span>
+          <span>Search…</span>
+        </span>
+        <kbd class="kbd-hint">⌘K</kbd>
+      </button>
       <button id="focus" class="side-collapse-btn" title="Toggle sidebar" aria-label="Toggle sidebar">
         <span data-icon="focus" data-size="16"></span>
       </button>
     </div>
-
-    <button id="sidebarSearchBtn" class="sidebar-search" type="button" aria-label="Search">
-      <span class="sidebar-search-left">
-        <span data-icon="search" data-size="14"></span>
-        <span>Search…</span>
-      </span>
-      <kbd class="kbd-hint">⌘K</kbd>
-    </button>
 
     <div class="nav-group">
       <button id="navLibrary" class="nav-item active" role="tab" aria-selected="true" data-workspace="library">
