@@ -113,4 +113,10 @@ MIT.
 
 ## Podcast transcription skill
 
-The [podcast-deep-reader skill](skills/podcast-deep-reader/SKILL.md) covers authorized audio acquisition, local Whisper transcription, timestamped exports, translation batches, and reader import.
+The [podcast-deep-reader skill](skills/podcast-deep-reader/SKILL.md) covers authorized audio acquisition, local Whisper transcription, timestamped exports, translation batches, person-based organization, and safe reader import.
+
+**[Complete installation and podcast-to-reader workflow](skills/podcast-deep-reader/references/import-workflow.md)**
+
+`Podcast URL or local audio → Whisper → timestamped English → bilingual translation → person/topic library → Podcast DeepRead`
+
+The CLI handles acquisition, transcription, grouping and export. An AI agent or translation model supplies the complete Chinese translations. The reader imports the entire local library while preserving existing notes and reading progress in SQLite. No private media or transcripts are committed.
