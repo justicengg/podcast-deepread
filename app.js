@@ -206,10 +206,34 @@
       btn.title =
         'Running without server.py — notes saved in browser localStorage. Run python3 server.py for local SQLite storage.';
     }
+    const cCount = Number(info.conflictCount) || 0;
+    const isAbnormal =
+      info.syncStatus === 'error' ||
+      info.syncStatus === 'queued' ||
+      pending > 0 ||
+      Boolean(info.lastBackupError);
+
+    const alertBar = $('syncAlertBar');
+    const alertBtn = $('syncAlertBtn');
+    const alertText = $('syncAlertText');
+    if (alertBar && alertBtn && alertText) {
+      alertBar.hidden = !isAbnormal;
+      if (isAbnormal) {
+        alertBtn.classList.remove('is-sqlite', 'is-saving', 'is-queued', 'is-error');
+        alertBtn.classList.add(info.syncStatus === 'queued' ? 'is-queued' : 'is-error');
+        alertText.textContent = txt.textContent;
+        alertBtn.title = btn.title;
+      }
+    }
+
+    const alertDot = $('settingsAlertDot');
+    if (alertDot) {
+      alertDot.hidden = !(isAbnormal || cCount > 0);
+    }
+
     const banner = $('conflictBanner');
     const bannerText = $('conflictBannerText');
     if (banner && bannerText) {
-      const cCount = Number(info.conflictCount) || 0;
       banner.hidden = cCount === 0;
       if (cCount > 0) {
         bannerText.textContent =
@@ -221,8 +245,35 @@
     }
   }
 
+  function closeSettingsPopover() {
+    const pop = $('settingsPopover');
+    const btn = $('settingsBtn');
+    if (pop && !pop.hidden) {
+      pop.hidden = true;
+      if (btn) btn.setAttribute('aria-expanded', 'false');
+    }
+  }
+
+  if ($('settingsBtn') && $('settingsPopover')) {
+    $('settingsBtn').onclick = (ev) => {
+      ev.stopPropagation();
+      const pop = $('settingsPopover');
+      const willOpen = pop.hidden;
+      pop.hidden = !willOpen;
+      $('settingsBtn').setAttribute('aria-expanded', String(willOpen));
+    };
+    $('settingsPopover').addEventListener('click', (ev) => ev.stopPropagation());
+    document.addEventListener('click', closeSettingsPopover);
+    document.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Escape') closeSettingsPopover();
+    });
+  }
+
   if ($('reviewConflictsBtn')) {
-    $('reviewConflictsBtn').onclick = () => $('openBackupBtn').click();
+    $('reviewConflictsBtn').onclick = () => {
+      closeSettingsPopover();
+      $('openBackupBtn').click();
+    };
   }
 
   store.subscribeStatus((info) => {
@@ -238,21 +289,28 @@
     }
   });
 
-  $('storageStatusBtn').onclick = async () => {
+  async function handleStorageStatusClick() {
     const info = store.getStorageInfo();
     if (info.syncStatus === 'error' || info.syncStatus === 'queued' || (info.pendingCount || 0) > 0) {
       const ok = await store.retrySync();
       showToast(ok ? 'Synced to local SQLite database' : 'Still unable to reach local server');
     } else {
+      closeSettingsPopover();
       $('openBackupBtn').click();
     }
-  };
+  }
+
+  $('storageStatusBtn').onclick = handleStorageStatusClick;
+  if ($('syncAlertBtn')) {
+    $('syncAlertBtn').onclick = handleStorageStatusClick;
+  }
 
   // ---------------- Theme, Font & Focus ----------------
   function applyFont(n) {
     fontSize = Math.min(26, Math.max(15, n));
     document.documentElement.style.setProperty('--font', fontSize + 'px');
     localStorage.setItem('karp-size', fontSize);
+    if ($('fontSizeVal')) $('fontSizeVal').textContent = String(fontSize);
   }
 
   function applyTheme(t) {
@@ -1126,7 +1184,9 @@
     const layoutSelect = $('bilingualLayout');
     if (layoutSelect) {
       layoutSelect.value = layoutCls;
-      layoutSelect.hidden = m !== 'both';
+    }
+    if ($('bilingualLayoutRow')) {
+      $('bilingualLayoutRow').hidden = m !== 'both';
     }
     document
       .querySelectorAll('[data-mode]')
@@ -2222,6 +2282,7 @@
   }
 
   $('openBackupBtn').onclick = () => {
+    closeSettingsPopover();
     refreshBackupSummary();
     $('restoreStatus').textContent = '';
     openModal('backupModal');

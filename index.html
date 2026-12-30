@@ -81,16 +81,11 @@
       </div>
     </div>
 
-    <div class="side-foot">
-      <button id="storageStatusBtn" class="storage-status" type="button" title="Local storage status">
+    <div id="syncAlertBar" class="side-alert-bar" hidden>
+      <button id="syncAlertBtn" class="storage-status is-error" type="button" title="Sync status">
         <span class="status-dot" aria-hidden="true"></span>
-        <span id="storageStatusText">Local cache</span>
+        <span id="syncAlertText">Sync failed · Retry</span>
       </button>
-      <button id="openBackupBtn" class="side-foot-btn">
-        <span class="nav-ico" data-icon="backup" data-size="15"></span>
-        <span>Backup &amp; restore</span>
-      </button>
-      <div id="collectionStats" class="side-stats"></div>
     </div>
 
     <div id="sidebarResizer" class="sidebar-resizer" aria-hidden="true" title="Drag to resize sidebar"></div>
@@ -119,15 +114,52 @@
         <button id="searchBtn" class="tool-icon-btn mobile-search-btn" title="Search episode (⌘K)" aria-label="Search episode">
           <span data-icon="search" data-size="15"></span>
         </button>
-        <div class="tool-seg" aria-label="Font size">
-          <button id="small" class="tool-btn" aria-label="Decrease font size">A−</button>
-          <button id="large" class="tool-btn" aria-label="Increase font size">A+</button>
+        <div class="settings-wrap">
+          <button id="settingsBtn" class="tool-icon-btn settings-trigger" type="button" title="Reading &amp; data settings" aria-label="Reading and data settings" aria-expanded="false" aria-controls="settingsPopover">
+            <span data-icon="sliders" data-size="16"></span>
+            <span id="settingsAlertDot" class="settings-alert-dot" hidden aria-hidden="true"></span>
+          </button>
+          <div id="settingsPopover" class="settings-popover" role="dialog" aria-label="Reading and data settings" hidden>
+            <div class="settings-group">
+              <div class="settings-row">
+                <span class="settings-label">Theme</span>
+                <select id="theme" class="theme-select" aria-label="Reading theme">
+                  <option value="paper">Paper</option>
+                  <option value="white">Light</option>
+                  <option value="dark">Dark</option>
+                </select>
+              </div>
+              <div class="settings-row">
+                <span class="settings-label">Text size</span>
+                <div class="tool-seg" aria-label="Font size">
+                  <button id="small" class="tool-btn" type="button" aria-label="Decrease font size">A−</button>
+                  <span id="fontSizeVal" class="font-size-val">18</span>
+                  <button id="large" class="tool-btn" type="button" aria-label="Increase font size">A+</button>
+                </div>
+              </div>
+              <div class="settings-row" id="bilingualLayoutRow">
+                <span class="settings-label">Layout</span>
+                <select id="bilingualLayout" class="layout-select" aria-label="Bilingual layout" title="Bilingual layout">
+                  <option value="auto">Auto</option>
+                  <option value="split">Side-by-side</option>
+                  <option value="stacked">Stacked</option>
+                </select>
+              </div>
+            </div>
+            <div class="settings-divider"></div>
+            <div class="settings-group">
+              <button id="storageStatusBtn" class="storage-status" type="button" title="Local storage status">
+                <span class="status-dot" aria-hidden="true"></span>
+                <span id="storageStatusText">Local cache</span>
+              </button>
+              <button id="openBackupBtn" class="side-foot-btn" type="button">
+                <span class="nav-ico" data-icon="backup" data-size="14"></span>
+                <span>Backup &amp; restore…</span>
+              </button>
+              <div id="collectionStats" class="side-stats"></div>
+            </div>
+          </div>
         </div>
-        <select id="theme" class="theme-select" aria-label="Reading theme">
-          <option value="paper">Paper</option>
-          <option value="white">Light</option>
-          <option value="dark">Dark</option>
-        </select>
       </div>
     </header>
 
@@ -170,7 +202,6 @@
               <span>Original interview</span>
               <span data-icon="arrowUpRight" data-size="13"></span>
             </a>
-            <span class="intro-tip">Select text to highlight or press <kbd class="kbd-inline">N</kbd> to take a note</span>
           </div>
         </section>
         <div class="columnbar">
@@ -180,11 +211,6 @@
             <button data-mode="zh" class="utab" role="tab">Chinese</button>
           </div>
           <div class="columnbar-right">
-            <select id="bilingualLayout" class="layout-select" aria-label="Bilingual layout" title="Bilingual layout">
-              <option value="auto">Auto layout</option>
-              <option value="split">Side-by-side</option>
-              <option value="stacked">Stacked</option>
-            </select>
             <span id="progressText">0% read</span>
           </div>
         </div>

@@ -81,7 +81,9 @@
     listCozy:
       '<path d="M4 6h16"/><path d="M4 12h16"/><path d="M4 18h10"/>',
     listCompact:
-      '<path d="M4 5.5h16"/><path d="M4 10h16"/><path d="M4 14.5h16"/><path d="M4 19h12"/>'
+      '<path d="M4 5.5h16"/><path d="M4 10h16"/><path d="M4 14.5h16"/><path d="M4 19h12"/>',
+    sliders:
+      '<path d="M4 7h10"/><path d="M18 7h2"/><circle cx="16" cy="7" r="2"/><path d="M4 17h4"/><path d="M12 17h8"/><circle cx="10" cy="17" r="2"/>'
   };
 
   function svg(name, size, extraClass) {
