@@ -2,6 +2,23 @@
 
 A local-first, bilingual podcast reader and deep-reading note system for sustained reading and listening. 面向深度阅读者的本地优先播客双语精读阅读器与笔记系统。
 
+Read long-form interviews in parallel English and Chinese, listen at any timestamp, and collect your own ideas in a searchable, locally backed-up research notebook.
+
+## Product preview
+
+### Bilingual reading
+
+![Podcast DeepRead bilingual reading with a collapsible episode tree and highlighted passage](docs/screenshots/reading.jpg)
+
+### Notes and collections
+
+![Podcast DeepRead notes workspace with original quotes, collections, tags, and search](docs/screenshots/notes.jpg)
+
+Both screenshots use the bundled fictional demo episodes and example notes. They contain no personal library data.
+
+The current interface keeps the reading mode and progress in the top bar, groups typography, theme, layout, storage and backup options in Settings, and offers compact paragraph note controls and a streamlined audio player.
+
+
 ## Features
 
 ### Bilingual Reading & Audio
@@ -83,12 +100,12 @@ python3 build.py /absolute/path/to/my-library
 ## Data storage, migration, testing & privacy
 
 - Audio, transcripts, imported `data.js`, and `user_data/` (SQLite database and automatic JSON backups) stay strictly on your machine and are ignored by git.
-- When switching from `file://` (`localStorage`) to `python3 server.py` (`http://127.0.0.1:8765`), any existing browser notes are merged idempotently via `POST /api/migrate` (respecting SQLite tombstones). To migrate notes from a different browser or origin, export a full JSON backup from **Backup & restore** in the old browser and import it (Merge or Replace mode) in the new one.
+- When switching from `file://` (`localStorage`) to `python3 server.py` (`http://127.0.0.1:8765`), any existing browser notes are merged idempotently via `POST /api/migrate` (respecting SQLite tombstones). To migrate notes from a different browser or origin, export a full JSON backup from **Settings → Backup & restore** in the old browser and import it (Merge or Replace mode) in the new one.
 - Run the automated V3 data-reliability regression suite (isolated temporary SQLite DB, zero impact on `user_data/`):
   ```sh
   python3 tests/test_reliability.py -v
   ```
-- See [DESIGN.md](DESIGN.md) for V3 Schema v2, Outbox sync, tombstone conflict resolution, and layout design details.
+- See [DESIGN.md](DESIGN.md) for SQLite schema v3, outbox synchronization, database generations, conflict recovery, and layout design details.
 
 ## License
 
