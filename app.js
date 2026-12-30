@@ -34,6 +34,7 @@
   let playingNoteId = ''; // Note being auditioned in-place in Notes view
   let activeSegIdx = -1;
   let mode = localStorage.getItem('karp-mode') || 'both';
+  let bilingualLayout = localStorage.getItem('deepread-bilingual-layout') || 'auto'; // 'auto' | 'split' | 'stacked'
   let fontSize = Number(localStorage.getItem('karp-size')) || 18;
   let notesDensity = localStorage.getItem('deepread-notes-density') || 'cozy'; // 'cozy' | 'compact'
   let searchMatches = [];
@@ -165,36 +166,64 @@
     });
   }
 
-  // ---------------- Storage Status & Sync UI ----------------
+  // ---------------- Storage Status & Sync UI (V3 4-State Outbox) ----------------
+  let lastAnnouncedError = '';
   function renderStorageStatus(info) {
     const btn = $('storageStatusBtn');
     const txt = $('storageStatusText');
     if (!btn || !txt) return;
-    btn.classList.remove('is-sqlite', 'is-saving', 'is-error');
+    btn.classList.remove('is-sqlite', 'is-saving', 'is-queued', 'is-error');
+    const pending = Number(info.pendingCount) || 0;
+
     if (info.syncStatus === 'error') {
       btn.classList.add('is-error');
-      txt.textContent = 'Save failed · Retry';
-      btn.title = 'Local database save failed: ' + (info.syncError || 'Server unreachable') + '. Click to retry.';
+      txt.textContent = pending > 0 ? 'Sync failed (' + pending + ') · Retry' : 'Sync failed · Retry';
+      btn.title =
+        'Local database sync failed: ' +
+        (info.syncError || 'Server unreachable') +
+        (pending > 0 ? ' (' + pending + ' queued in browser).' : '.') +
+        ' Click to retry.';
+    } else if (info.syncStatus === 'saving') {
+      btn.classList.add('is-saving');
+      txt.textContent = pending > 1 ? 'Saving (' + pending + ')…' : 'Saving…';
+      btn.title = 'Committing ' + Math.max(1, pending) + ' pending change(s) to local SQLite…';
+    } else if (info.syncStatus === 'queued' || pending > 0) {
+      btn.classList.add('is-queued');
+      txt.textContent = 'Pending sync (' + pending + ')';
+      btn.title =
+        pending +
+        ' change(s) staged locally and waiting for SQLite confirmation. Click to sync now.';
     } else if (info.backendMode === 'sqlite') {
-      btn.classList.add(info.syncStatus === 'saving' ? 'is-saving' : 'is-sqlite');
-      txt.textContent = info.syncStatus === 'saving' ? 'Saving to SQLite…' : 'Local SQLite · Saved';
-      btn.title = 'Saved to ' + (info.dbPath || 'local SQLite database');
+      btn.classList.add('is-sqlite');
+      txt.textContent = info.lastBackupError ? 'Local SQLite · Backup err' : 'Local SQLite · Saved';
+      btn.title =
+        'Committed to ' +
+        (info.dbPath || 'local SQLite database') +
+        (info.lastBackupAt ? ' · Last backup: ' + new Date(info.lastBackupAt).toLocaleString() : '') +
+        (info.lastBackupError ? ' · Backup error: ' + info.lastBackupError : '');
     } else {
       txt.textContent = 'Browser storage';
-      btn.title = 'Running without server.py — notes saved in browser localStorage. Run python3 server.py for local SQLite storage.';
+      btn.title =
+        'Running without server.py — notes saved in browser localStorage. Run python3 server.py for local SQLite storage.';
     }
   }
 
   store.subscribeStatus((info) => {
     renderStorageStatus(info);
     if (info.syncStatus === 'error') {
-      showToast('Local DB save failed — kept in browser cache. Click Retry to sync.');
+      const errKey = info.syncError + '|' + info.pendingCount;
+      if (errKey !== lastAnnouncedError) {
+        lastAnnouncedError = errKey;
+        showToast('Sync failed — ' + (info.pendingCount || 1) + ' change(s) staged locally. Click Retry to sync.');
+      }
+    } else {
+      lastAnnouncedError = '';
     }
   });
 
   $('storageStatusBtn').onclick = async () => {
     const info = store.getStorageInfo();
-    if (info.syncStatus === 'error') {
+    if (info.syncStatus === 'error' || info.syncStatus === 'queued' || (info.pendingCount || 0) > 0) {
       const ok = await store.retrySync();
       showToast(ok ? 'Synced to local SQLite database' : 'Still unable to reach local server');
     } else {
@@ -803,27 +832,29 @@
             });
             showToast('Note updated');
           } else {
-            store.createNote({
-              type: content ? 'note' : activeComposer.isStarred ? 'bookmark' : 'highlight',
-              episodeId: ep.id,
-              episodeName: ep.name,
-              episodeTitle: ep.title,
-              episodeChannel: ep.channel,
-              sourceUrl: ep.url,
-              paragraphId: row.id,
-              start: row.start,
-              end: row.end,
-              speaker: row.speaker,
-              selectedText: quote,
-              selectedLang: activeComposer.selectedLang || (draft ? draft.selectedLang : ''),
-              enParagraph: row.en,
-              zhParagraph: row.zh,
-              content,
-              tags,
-              collectionIds,
-              isStarred: Boolean(activeComposer.isStarred)
-            });
-            store.clearDraft(ep.id, row.id);
+            store.createNote(
+              {
+                type: content ? 'note' : activeComposer.isStarred ? 'bookmark' : 'highlight',
+                episodeId: ep.id,
+                episodeName: ep.name,
+                episodeTitle: ep.title,
+                episodeChannel: ep.channel,
+                sourceUrl: ep.url,
+                paragraphId: row.id,
+                start: row.start,
+                end: row.end,
+                speaker: row.speaker,
+                selectedText: quote,
+                selectedLang: activeComposer.selectedLang || (draft ? draft.selectedLang : ''),
+                enParagraph: row.en,
+                zhParagraph: row.zh,
+                content,
+                tags,
+                collectionIds,
+                isStarred: Boolean(activeComposer.isStarred)
+              },
+              { clearDraftKey: store.draftKey(ep.id, row.id) }
+            );
             showToast('Saved to Notes');
           }
 
@@ -1072,7 +1103,14 @@
 
   function setMode(m) {
     mode = m;
-    $('reading').className = 'mode-' + m;
+    const layoutCls =
+      bilingualLayout === 'split' || bilingualLayout === 'stacked' ? bilingualLayout : 'auto';
+    $('reading').className = 'mode-' + m + ' layout-' + layoutCls;
+    const layoutSelect = $('bilingualLayout');
+    if (layoutSelect) {
+      layoutSelect.value = layoutCls;
+      layoutSelect.hidden = m !== 'both';
+    }
     document
       .querySelectorAll('[data-mode]')
       .forEach((b) => b.classList.toggle('selected', b.dataset.mode === m));
@@ -1082,6 +1120,16 @@
   document.querySelectorAll('[data-mode]').forEach((b) => {
     b.onclick = () => setMode(b.dataset.mode);
   });
+
+  if ($('bilingualLayout')) {
+    $('bilingualLayout').value =
+      bilingualLayout === 'split' || bilingualLayout === 'stacked' ? bilingualLayout : 'auto';
+    $('bilingualLayout').onchange = () => {
+      bilingualLayout = $('bilingualLayout').value || 'auto';
+      localStorage.setItem('deepread-bilingual-layout', bilingualLayout);
+      setMode(mode);
+    };
+  }
 
   // ---------------- Audio Player Events ----------------
   function updateActiveSegment() {
@@ -2071,27 +2119,56 @@
     showToast('Downloaded ' + exportMeta.filename);
   };
 
-  // ---------------- Backup & Restore Modal ----------------
+  // ---------------- Backup & Restore Modal (V3 Full Backup v2) ----------------
   function refreshBackupSummary() {
     const state = store.getState();
     const info = store.getStorageInfo();
+    const draftCount = Object.keys(state.drafts || {}).length;
+    const progressCount = Object.keys(state.progress || {}).length;
     $('backupSummary').textContent =
       (info.backendMode === 'sqlite' ? 'Local SQLite: ' : 'Browser cache: ') +
       state.notes.length +
       (state.notes.length === 1 ? ' note · ' : ' notes · ') +
       state.collections.length +
-      (state.collections.length === 1 ? ' collection' : ' collections');
+      (state.collections.length === 1 ? ' collection · ' : ' collections · ') +
+      draftCount +
+      (draftCount === 1 ? ' draft · ' : ' drafts · ') +
+      progressCount +
+      ' progress';
 
     if (info.backendMode === 'sqlite') {
       $('backupStorageDesc').textContent =
-        'Notes are persisted in your local SQLite database (' +
+        'Notes, collections, drafts, reading progress, and deletion tombstones are persisted in your local SQLite database (' +
         info.dbPath +
         ') with automatic rolling JSON snapshots in user_data/backups/.';
     } else {
       $('backupStorageDesc').textContent =
         'Currently running in browser-only mode (localStorage). Start the local server with `python3 server.py` for durable SQLite file persistence and automatic disk backups.';
     }
-    $('retrySyncBtn').hidden = info.syncStatus !== 'error';
+
+    const lastBackupEl = $('lastBackupInfo');
+    if (lastBackupEl) {
+      lastBackupEl.classList.remove('is-error');
+      if (info.lastBackupError) {
+        lastBackupEl.classList.add('is-error');
+        lastBackupEl.textContent = 'Last automatic backup failed: ' + info.lastBackupError;
+      } else if (info.lastBackupAt) {
+        lastBackupEl.textContent =
+          'Last successful backup: ' + new Date(info.lastBackupAt).toLocaleString();
+      } else {
+        lastBackupEl.textContent =
+          info.backendMode === 'sqlite'
+            ? 'No disk backup recorded yet — click Export JSON Backup to create one now.'
+            : 'Export JSON backups manually to preserve notes across browsers.';
+      }
+    }
+
+    const hasPending = info.syncStatus === 'error' || (info.pendingCount || 0) > 0;
+    $('retrySyncBtn').hidden = !hasPending;
+    if (hasPending) {
+      $('retrySyncBtn').textContent =
+        'Retry Sync' + (info.pendingCount ? ' (' + info.pendingCount + ')' : '');
+    }
   }
 
   $('openBackupBtn').onclick = () => {
@@ -2107,12 +2184,16 @@
   };
 
   $('downloadBackupBtn').onclick = async () => {
-    const name = 'podcast-deepread-notes-' + new Date().toISOString().slice(0, 10) + '.json';
+    const name = 'podcast-deepread-backup-' + new Date().toISOString().slice(0, 10) + '.json';
     try {
-      await store.triggerServerBackup();
-    } catch {}
-    downloadFile(name, store.exportBackupJson(), 'application/json;charset=utf-8');
-    showToast('Backup exported');
+      const jsonText = await store.fetchFullBackupJson();
+      downloadFile(name, jsonText, 'application/json;charset=utf-8');
+      refreshBackupSummary();
+      showToast('Full backup exported (with SHA-256 checksum)');
+    } catch (err) {
+      refreshBackupSummary();
+      showToast('Backup export failed: ' + (err.message || 'Unknown error'));
+    }
   };
 
   $('chooseRestoreFileBtn').onclick = () => $('restoreFileInput').click();
@@ -2123,15 +2204,22 @@
       const text = await file.text();
       const modeInput = document.querySelector('input[name="restoreMode"]:checked');
       const restoreMode = modeInput ? modeInput.value : 'merge';
+      const restoreDeleted = Boolean($('restoreDeletedCheck') && $('restoreDeletedCheck').checked);
       const parsed = store.parseBackup(text);
+      const draftCount = Object.keys(parsed.drafts || {}).length;
+      const progressCount = Object.keys(parsed.progress || {}).length;
 
       if (restoreMode === 'replace') {
         const ok = confirm(
-          'Replace all local notes with ' +
+          'Replace all local data with ' +
             parsed.notes.length +
-            ' notes and ' +
+            ' notes, ' +
             parsed.collections.length +
-            ' collections from this backup?'
+            ' collections, ' +
+            draftCount +
+            ' drafts, and ' +
+            progressCount +
+            ' reading progress records from this backup?\n(A pre-replace safety snapshot will be saved automatically.)'
         );
         if (!ok) {
           ev.target.value = '';
@@ -2139,21 +2227,37 @@
         }
       }
 
-      const res = await store.importBackup(text, restoreMode);
+      const res = await store.importBackup(text, restoreMode, { restoreDeleted });
       refreshBackupSummary();
-      $('restoreStatus').textContent =
-        res.mode === 'replace'
-          ? 'Restored ' + res.notesAdded + ' notes and ' + res.collectionsAdded + ' collections.'
-          : 'Merged: +' +
-            res.notesAdded +
-            ' new, ' +
-            res.notesUpdated +
-            ' updated, +' +
-            res.collectionsAdded +
-            ' collections.';
+      if (res.mode === 'replace') {
+        $('restoreStatus').textContent =
+          'Restored ' +
+          res.notesAdded +
+          ' notes, ' +
+          res.collectionsAdded +
+          ' collections, ' +
+          (res.draftsUpdated || 0) +
+          ' drafts, ' +
+          (res.progressUpdated || 0) +
+          ' progress records.';
+      } else {
+        $('restoreStatus').textContent =
+          'Merged: +' +
+          res.notesAdded +
+          ' new, ' +
+          res.notesUpdated +
+          ' updated notes · +' +
+          res.collectionsAdded +
+          ' collections · ' +
+          (res.draftsUpdated || 0) +
+          ' drafts · ' +
+          (res.progressUpdated || 0) +
+          ' progress.';
+      }
       showToast('Restore complete');
     } catch (err) {
       $('restoreStatus').textContent = 'Import failed: ' + (err.message || 'Invalid JSON file');
+      showToast('Import failed: ' + (err.message || 'Invalid backup'));
     }
     ev.target.value = '';
   };

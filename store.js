@@ -1,7 +1,9 @@
-/* Local-first notes, highlights, collections, drafts, progress, SQLite sync & backup store for Podcast DeepRead. */
+/* Local-first V3 store: persistent Outbox sync queue, tombstones, versioned conflict resolution,
+ * multi-tab sync, full Backup v2 (notes, collections, drafts, progress, tombstones), and SQLite sync. */
 (function () {
   const STORAGE_KEY = 'deepread-notes-v1';
-  const SCHEMA_VERSION = 1;
+  const OUTBOX_KEY = 'deepread-outbox-v2';
+  const SCHEMA_VERSION = 2;
   const textEncoder = new TextEncoder();
 
   function nowIso() {
@@ -53,6 +55,10 @@
     });
   }
 
+  function emptyTombstones() {
+    return { notes: [], collections: [], drafts: [] };
+  }
+
   function emptyState() {
     return {
       schemaVersion: SCHEMA_VERSION,
@@ -60,7 +66,8 @@
       notes: [],
       collections: [],
       drafts: {},
-      progress: {}
+      progress: {},
+      tombstones: emptyTombstones()
     };
   }
 
@@ -121,7 +128,8 @@
         : [],
       isStarred,
       createdAt: raw.createdAt || now,
-      updatedAt: raw.updatedAt || now
+      updatedAt: raw.updatedAt || now,
+      version: Math.max(1, Number(raw.version) || 1)
     };
   }
 
@@ -132,7 +140,29 @@
       name: String(raw.name || '').trim(),
       description: String(raw.description || '').trim(),
       createdAt: raw.createdAt || now,
-      updatedAt: raw.updatedAt || now
+      updatedAt: raw.updatedAt || now,
+      version: Math.max(1, Number(raw.version) || 1)
+    };
+  }
+
+  function normalizeStateObject(parsed) {
+    const tomb = parsed && parsed.tombstones && typeof parsed.tombstones === 'object'
+      ? parsed.tombstones
+      : {};
+    return {
+      schemaVersion: SCHEMA_VERSION,
+      updatedAt: (parsed && parsed.updatedAt) || nowIso(),
+      notes: Array.isArray(parsed && parsed.notes) ? parsed.notes.map(normalizeNote) : [],
+      collections: Array.isArray(parsed && parsed.collections)
+        ? parsed.collections.map(normalizeCollection).filter((c) => c.name)
+        : [],
+      drafts: parsed && parsed.drafts && typeof parsed.drafts === 'object' ? parsed.drafts : {},
+      progress: parsed && parsed.progress && typeof parsed.progress === 'object' ? parsed.progress : {},
+      tombstones: {
+        notes: Array.isArray(tomb.notes) ? tomb.notes : [],
+        collections: Array.isArray(tomb.collections) ? tomb.collections : [],
+        drafts: Array.isArray(tomb.drafts) ? tomb.drafts : []
+      }
     };
   }
 
@@ -148,21 +178,24 @@
       name: '技术主权',
       description: '关于本地优先、数据所有权与独立思考工具的摘录与判断。',
       createdAt: ts(180),
-      updatedAt: ts(180)
+      updatedAt: ts(180),
+      version: 1
     };
     const cOrg = {
       id: 'c_demo_ai_org',
       name: 'AI 与组织设计',
       description: '小团队、决策上下文以及执行力充裕后的稀缺战略能力。',
       createdAt: ts(150),
-      updatedAt: ts(150)
+      updatedAt: ts(150),
+      version: 1
     };
     const cFounder = {
       id: 'c_demo_founder',
       name: '创始人哲学',
       description: '关于反馈闭环、长期信念与判断力演化的笔记。',
       createdAt: ts(120),
-      updatedAt: ts(120)
+      updatedAt: ts(120),
+      version: 1
     };
 
     const notes = [];
@@ -195,7 +228,8 @@
           collectionIds: [cFounder.id],
           isStarred: true,
           createdAt: ts(95),
-          updatedAt: ts(40)
+          updatedAt: ts(40),
+          version: 1
         })
       );
     }
@@ -225,7 +259,8 @@
           collectionIds: [cTech.id],
           isStarred: false,
           createdAt: ts(80),
-          updatedAt: ts(25)
+          updatedAt: ts(25),
+          version: 1
         })
       );
     }
@@ -255,7 +290,8 @@
           collectionIds: [cOrg.id, cFounder.id],
           isStarred: true,
           createdAt: ts(65),
-          updatedAt: ts(10)
+          updatedAt: ts(10),
+          version: 1
         })
       );
     }
@@ -284,7 +320,8 @@
           collectionIds: [cTech.id],
           isStarred: false,
           createdAt: ts(50),
-          updatedAt: ts(50)
+          updatedAt: ts(50),
+          version: 1
         })
       );
     }
@@ -295,20 +332,8 @@
       notes,
       collections: [cTech, cOrg, cFounder],
       drafts: {},
-      progress: {}
-    };
-  }
-
-  function normalizeStateObject(parsed) {
-    return {
-      schemaVersion: SCHEMA_VERSION,
-      updatedAt: parsed.updatedAt || nowIso(),
-      notes: Array.isArray(parsed.notes) ? parsed.notes.map(normalizeNote) : [],
-      collections: Array.isArray(parsed.collections)
-        ? parsed.collections.map(normalizeCollection).filter((c) => c.name)
-        : [],
-      drafts: parsed.drafts && typeof parsed.drafts === 'object' ? parsed.drafts : {},
-      progress: parsed.progress && typeof parsed.progress === 'object' ? parsed.progress : {}
+      progress: {},
+      tombstones: emptyTombstones()
     };
   }
 
@@ -334,19 +359,40 @@
     }
   }
 
+  function readOutbox() {
+    try {
+      const raw = localStorage.getItem(OUTBOX_KEY);
+      if (!raw) return [];
+      const arr = JSON.parse(raw);
+      return Array.isArray(arr) ? arr : [];
+    } catch {
+      return [];
+    }
+  }
+
+  function writeOutbox(ops) {
+    try {
+      localStorage.setItem(OUTBOX_KEY, JSON.stringify(ops));
+    } catch (err) {
+      console.error('Failed to persist outbox:', err);
+    }
+  }
+
   function createStore(episodes) {
     const existingLocal = readLocalRaw();
-    let hadExistingLocal = Boolean(existingLocal);
+    const hadExistingLocal = Boolean(existingLocal);
     let state = existingLocal || seedForDemo(episodes || []);
     if (!existingLocal) {
       saveLocalMirror(state);
     }
 
+    let outbox = readOutbox();
     let backendMode = 'localStorage'; // 'localStorage' | 'sqlite'
-    let syncStatus = 'ok'; // 'ok' | 'saving' | 'error'
+    let syncStatus = 'saved'; // 'saving' | 'saved' | 'queued' | 'error'
     let syncError = '';
     let dbInfo = null;
-    let pendingRequests = 0;
+    let isFlushing = false;
+    let flushScheduled = false;
 
     const listeners = new Set();
     const statusListeners = new Set();
@@ -361,6 +407,29 @@
       });
     }
 
+    function deriveStatus() {
+      if (backendMode !== 'sqlite') {
+        return syncError ? 'error' : 'saved';
+      }
+      if (isFlushing) return 'saving';
+      if (syncError) return 'error';
+      if (outbox.length > 0) return 'queued';
+      return 'saved';
+    }
+
+    function getStorageInfo() {
+      return {
+        backendMode,
+        syncStatus: deriveStatus(),
+        syncError,
+        pendingCount: outbox.length,
+        dbPath: dbInfo ? dbInfo.dbPath : '',
+        backupsDir: dbInfo ? dbInfo.backupsDir : '',
+        lastBackupAt: dbInfo ? dbInfo.lastBackupAt : '',
+        lastBackupError: dbInfo ? dbInfo.lastBackupError : ''
+      };
+    }
+
     function notifyStatus() {
       const info = getStorageInfo();
       statusListeners.forEach((fn) => {
@@ -370,17 +439,6 @@
           console.error(err);
         }
       });
-    }
-
-    function getStorageInfo() {
-      return {
-        backendMode,
-        syncStatus,
-        syncError,
-        dbPath: dbInfo ? dbInfo.dbPath : '',
-        backupsDir: dbInfo ? dbInfo.backupsDir : '',
-        lastBackupAt: dbInfo ? dbInfo.lastBackupAt : ''
-      };
     }
 
     function commitLocal() {
@@ -403,34 +461,100 @@
       return data;
     }
 
-    function fireSync(url, method, body) {
-      if (backendMode !== 'sqlite') return Promise.resolve(true);
-      pendingRequests++;
-      syncStatus = 'saving';
-      syncError = '';
-      notifyStatus();
-      const opts = { method };
-      if (body !== undefined) {
-        opts.headers = { 'Content-Type': 'application/json' };
-        opts.body = JSON.stringify(body);
-      }
-      return apiRequest(url, opts)
-        .then(() => {
-          pendingRequests = Math.max(0, pendingRequests - 1);
-          if (pendingRequests === 0 && !syncError) {
-            syncStatus = 'ok';
-            notifyStatus();
-          }
-          return true;
-        })
-        .catch((err) => {
-          pendingRequests = Math.max(0, pendingRequests - 1);
-          syncStatus = 'error';
-          syncError = err.message || 'Local server unreachable';
-          console.error('SQLite sync failed:', err);
-          notifyStatus();
+    // Coalesce repeated ops on the same (entity, id) so stale edits never overwrite newer ones
+    function enqueueOp(entity, action, id, payload) {
+      const op = {
+        opId: uid('op'),
+        entity,
+        action,
+        id: String(id || ''),
+        payload,
+        timestamp: nowIso()
+      };
+
+      // Deduplicate/coalesce against pending ops for the exact same entity+id
+      if (op.id && action !== 'createFromDraft') {
+        outbox = outbox.filter((existing) => {
+          if (existing.entity !== entity || existing.id !== op.id) return true;
+          // Don't drop a createFromDraft op if a later note update arrives; let createFromDraft run first
+          if (existing.action === 'createFromDraft') return true;
           return false;
         });
+      } else if (action === 'createFromDraft' && payload && payload.draftKey) {
+        // Drop any pending draft upserts for the promoted draftKey so the old draft is never re-created
+        outbox = outbox.filter(
+          (existing) => !(existing.entity === 'draft' && existing.id === payload.draftKey)
+        );
+      }
+
+      outbox.push(op);
+      writeOutbox(outbox);
+      syncError = '';
+      notifyStatus();
+
+      if (backendMode === 'sqlite') {
+        scheduleFlush();
+      }
+    }
+
+    function scheduleFlush() {
+      if (isFlushing) {
+        flushScheduled = true;
+        return;
+      }
+      flushOutbox();
+    }
+
+    async function flushOutbox() {
+      if (backendMode !== 'sqlite' || isFlushing || outbox.length === 0) {
+        notifyStatus();
+        return outbox.length === 0;
+      }
+
+      isFlushing = true;
+      flushScheduled = false;
+      syncError = '';
+      notifyStatus();
+
+      // Take an immutable snapshot of current pending ops
+      const batch = outbox.slice();
+      const batchIds = new Set(batch.map((o) => o.opId));
+
+      try {
+        const res = await apiRequest('/api/sync', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ ops: batch })
+        });
+        if (res.health) dbInfo = res.health;
+
+        // Remove ONLY the ops confirmed committed by SQLite
+        const appliedSet = new Set(Array.isArray(res.applied) ? res.applied : Array.from(batchIds));
+        outbox = outbox.filter((o) => !appliedSet.has(o.opId));
+        writeOutbox(outbox);
+
+        // Only replace local state with authoritative server state if no new ops arrived mid-flight
+        if (outbox.length === 0 && res.state) {
+          state = normalizeStateObject(res.state);
+          saveLocalMirror(state);
+          notify();
+        }
+        syncError = '';
+        isFlushing = false;
+        notifyStatus();
+
+        if (flushScheduled || outbox.length > 0) {
+          flushScheduled = false;
+          return flushOutbox();
+        }
+        return true;
+      } catch (err) {
+        isFlushing = false;
+        syncError = err.message || 'Local server unreachable';
+        console.error('Outbox sync failed:', err);
+        notifyStatus();
+        return false;
+      }
     }
 
     async function initRemote() {
@@ -446,14 +570,24 @@
         }
         backendMode = 'sqlite';
         dbInfo = health;
+
+        // 1. First flush any persisted unsynced Outbox operations from before reload/crash!
+        if (outbox.length > 0) {
+          await flushOutbox();
+        }
+
+        // 2. Fetch authoritative SQLite state
         const remote = normalizeStateObject(await apiRequest('/api/state', { method: 'GET' }));
 
-        // Determine whether localStorage contains data that should be losslessly migrated to SQLite
+        // 3. Lossless tombstone-respecting migration for pre-existing localStorage records
         const hasLocalData =
           state.notes.length > 0 ||
           state.collections.length > 0 ||
           Object.keys(state.drafts || {}).length > 0;
-        const remoteEmpty = remote.notes.length === 0 && remote.collections.length === 0;
+        const remoteEmpty =
+          remote.notes.length === 0 &&
+          remote.collections.length === 0 &&
+          (remote.tombstones.notes.length === 0 && remote.tombstones.collections.length === 0);
 
         let migrated = null;
         if (hasLocalData && (hadExistingLocal || remoteEmpty)) {
@@ -463,12 +597,15 @@
             body: JSON.stringify({
               notes: state.notes,
               collections: state.collections,
-              drafts: state.drafts
+              drafts: state.drafts,
+              progress: state.progress,
+              tombstones: state.tombstones
             })
           });
+          if (res.health) dbInfo = res.health;
           state = normalizeStateObject(res.state);
           const r = res.result || {};
-          if (r.notesAdded || r.notesUpdated || r.collectionsAdded) {
+          if (r.notesAdded || r.notesUpdated || r.collectionsAdded || r.draftsAdded || r.draftsUpdated) {
             migrated = r;
           }
         } else {
@@ -476,7 +613,6 @@
         }
 
         saveLocalMirror(state);
-        syncStatus = 'ok';
         syncError = '';
         notify();
         notifyStatus();
@@ -493,7 +629,6 @@
         return false;
       }
       try {
-        syncStatus = 'saving';
         syncError = '';
         notifyStatus();
         const health = await apiRequest('/api/health', { method: 'GET' });
@@ -502,28 +637,41 @@
         }
         backendMode = 'sqlite';
         dbInfo = health;
-        const res = await apiRequest('/api/migrate', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            notes: state.notes,
-            collections: state.collections,
-            drafts: state.drafts
-          })
-        });
-        state = normalizeStateObject(res.state);
-        saveLocalMirror(state);
-        syncStatus = 'ok';
+
+        // Flush Outbox first — guarantees every offline create/edit/delete is actually committed to SQLite!
+        if (outbox.length > 0) {
+          const flushed = await flushOutbox();
+          if (!flushed) return false;
+        } else {
+          // Even if outbox was empty, run a clean state reconciliation
+          const remote = normalizeStateObject(await apiRequest('/api/state', { method: 'GET' }));
+          state = remote;
+          saveLocalMirror(state);
+          notify();
+        }
         syncError = '';
-        notify();
         notifyStatus();
         return true;
       } catch (err) {
-        syncStatus = 'error';
         syncError = err.message || 'Retry failed';
         notifyStatus();
         return false;
       }
+    }
+
+    // Multi-tab coherence: keep sibling tabs in sync via localStorage storage events
+    if (typeof window !== 'undefined' && window.addEventListener) {
+      window.addEventListener('storage', (ev) => {
+        if (ev.key === STORAGE_KEY && ev.newValue) {
+          try {
+            state = normalizeStateObject(JSON.parse(ev.newValue));
+            notify();
+          } catch {}
+        } else if (ev.key === OUTBOX_KEY) {
+          outbox = readOutbox();
+          notifyStatus();
+        }
+      });
     }
 
     function getState() {
@@ -554,11 +702,24 @@
       );
     }
 
-    function createNote(payload) {
+    function draftKey(episodeId, paragraphId) {
+      return episodeId + '::' + paragraphId;
+    }
+
+    function createNote(payload, options) {
       const note = normalizeNote(payload);
       state.notes.unshift(note);
+      const clearKey = options && options.clearDraftKey ? options.clearDraftKey : '';
+      if (clearKey && state.drafts[clearKey]) {
+        delete state.drafts[clearKey];
+        state.tombstones.drafts.push({ key: clearKey, deletedAt: note.createdAt, version: 1 });
+      }
       commitLocal();
-      fireSync('/api/notes', 'POST', note);
+      if (clearKey) {
+        enqueueOp('note', 'createFromDraft', note.id, { note, draftKey: clearKey });
+      } else {
+        enqueueOp('note', 'upsert', note.id, note);
+      }
       return note;
     }
 
@@ -570,24 +731,30 @@
         Object.assign({}, prev, patch, {
           id: prev.id,
           createdAt: prev.createdAt,
-          updatedAt: nowIso()
+          updatedAt: nowIso(),
+          version: (Number(prev.version) || 1) + 1
         })
       );
       state.notes[idx] = merged;
       commitLocal();
-      fireSync('/api/notes/' + encodeURIComponent(merged.id), 'PUT', merged);
+      enqueueOp('note', 'upsert', merged.id, merged);
       return merged;
     }
 
     function deleteNote(id) {
-      const before = state.notes.length;
+      const existing = state.notes.find((n) => n.id === id);
+      if (!existing) return false;
+      const ts = nowIso();
       state.notes = state.notes.filter((n) => n.id !== id);
-      if (state.notes.length !== before) {
-        commitLocal();
-        fireSync('/api/notes/' + encodeURIComponent(id), 'DELETE');
-        return true;
-      }
-      return false;
+      state.tombstones.notes.push({
+        id,
+        deletedAt: ts,
+        updatedAt: ts,
+        version: (Number(existing.version) || 1) + 1
+      });
+      commitLocal();
+      enqueueOp('note', 'delete', id, { id, deletedAt: ts });
+      return true;
     }
 
     function toggleNoteStar(id) {
@@ -617,10 +784,10 @@
     function createCollection(name, description) {
       const trimmed = String(name || '').trim();
       if (!trimmed) return null;
-      const col = normalizeCollection({ name: trimmed, description: description || '' });
+      const col = normalizeCollection({ name: trimmed, description: description || '', version: 1 });
       state.collections.push(col);
       commitLocal();
-      fireSync('/api/collections', 'POST', col);
+      enqueueOp('collection', 'upsert', col.id, col);
       return col;
     }
 
@@ -632,23 +799,33 @@
       col.name = trimmed;
       col.description = String(description || '').trim();
       col.updatedAt = nowIso();
+      col.version = (Number(col.version) || 1) + 1;
       commitLocal();
-      fireSync('/api/collections/' + encodeURIComponent(col.id), 'PUT', col);
+      enqueueOp('collection', 'upsert', col.id, Object.assign({}, col));
       return col;
     }
 
     function deleteCollection(id) {
-      const before = state.collections.length;
+      const existing = state.collections.find((c) => c.id === id);
+      if (!existing) return false;
+      const ts = nowIso();
       state.collections = state.collections.filter((c) => c.id !== id);
-      if (state.collections.length !== before) {
-        state.notes.forEach((n) => {
+      state.notes.forEach((n) => {
+        if (n.collectionIds.includes(id)) {
           n.collectionIds = n.collectionIds.filter((cid) => cid !== id);
-        });
-        commitLocal();
-        fireSync('/api/collections/' + encodeURIComponent(id), 'DELETE');
-        return true;
-      }
-      return false;
+          n.updatedAt = ts;
+          n.version = (Number(n.version) || 1) + 1;
+        }
+      });
+      state.tombstones.collections.push({
+        id,
+        deletedAt: ts,
+        updatedAt: ts,
+        version: (Number(existing.version) || 1) + 1
+      });
+      commitLocal();
+      enqueueOp('collection', 'delete', id, { id, deletedAt: ts });
+      return true;
     }
 
     function getAllTags() {
@@ -661,10 +838,6 @@
         .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name, 'en'));
     }
 
-    function draftKey(episodeId, paragraphId) {
-      return episodeId + '::' + paragraphId;
-    }
-
     function getDraft(episodeId, paragraphId) {
       return state.drafts[draftKey(episodeId, paragraphId)] || null;
     }
@@ -672,33 +845,38 @@
     function setDraft(episodeId, paragraphId, draft) {
       const key = draftKey(episodeId, paragraphId);
       if (!draft || (!String(draft.content || '').trim() && !String(draft.tagsText || '').trim())) {
-        if (state.drafts[key]) {
-          delete state.drafts[key];
-          saveLocalMirror(state);
-          fireSync('/api/drafts?key=' + encodeURIComponent(key), 'DELETE');
-        }
+        clearDraft(episodeId, paragraphId);
         return;
       }
+      const prev = state.drafts[key];
       const payload = {
         selectedText: String(draft.selectedText || ''),
         selectedLang: draft.selectedLang || '',
         content: String(draft.content || ''),
         tagsText: String(draft.tagsText || ''),
         collectionIds: Array.isArray(draft.collectionIds) ? draft.collectionIds.slice() : [],
-        updatedAt: nowIso()
+        updatedAt: nowIso(),
+        version: (prev && Number(prev.version) ? Number(prev.version) : 0) + 1
       };
       state.drafts[key] = payload;
       saveLocalMirror(state);
-      fireSync('/api/drafts', 'PUT', { key, draft: payload });
+      enqueueOp('draft', 'upsert', key, { key, draft: payload });
     }
 
     function clearDraft(episodeId, paragraphId) {
       const key = draftKey(episodeId, paragraphId);
-      if (state.drafts[key]) {
-        delete state.drafts[key];
-        saveLocalMirror(state);
-        fireSync('/api/drafts?key=' + encodeURIComponent(key), 'DELETE');
-      }
+      const prev = state.drafts[key];
+      if (!prev) return;
+      const ts = nowIso();
+      delete state.drafts[key];
+      state.tombstones.drafts.push({
+        key,
+        deletedAt: ts,
+        updatedAt: ts,
+        version: (Number(prev.version) || 1) + 1
+      });
+      saveLocalMirror(state);
+      enqueueOp('draft', 'delete', key, { key, deletedAt: ts });
     }
 
     function getProgress(episodeId) {
@@ -708,17 +886,16 @@
     function setProgress(episodeId, scrollY, percent) {
       if (!episodeId) return;
       if (!state.progress) state.progress = {};
-      state.progress[episodeId] = {
+      const prev = state.progress[episodeId];
+      const next = {
         scrollY: Math.max(0, Number(scrollY) || 0),
         percent: Math.max(0, Math.min(100, Math.round(Number(percent) || 0))),
-        updatedAt: nowIso()
+        updatedAt: nowIso(),
+        version: (prev && Number(prev.version) ? Number(prev.version) : 0) + 1
       };
+      state.progress[episodeId] = next;
       saveLocalMirror(state);
-      fireSync('/api/progress', 'PUT', {
-        episodeId,
-        scrollY: state.progress[episodeId].scrollY,
-        percent: state.progress[episodeId].percent
-      });
+      enqueueOp('progress', 'upsert', episodeId, Object.assign({ episodeId }, next));
     }
 
     function findParagraphIndex(episode, note) {
@@ -800,12 +977,8 @@
 
         if (opts.includeContext && (note.enParagraph || note.zhParagraph)) {
           lines.push('<details>', '<summary>Full bilingual context</summary>', '');
-          if (note.enParagraph) {
-            lines.push(note.enParagraph, '');
-          }
-          if (note.zhParagraph) {
-            lines.push(note.zhParagraph, '');
-          }
+          if (note.enParagraph) lines.push(note.enParagraph, '');
+          if (note.zhParagraph) lines.push(note.zhParagraph, '');
           lines.push('</details>', '');
         }
 
@@ -841,25 +1014,50 @@
     }
 
     function exportBackupJson() {
+      const dataObj = {
+        notes: state.notes,
+        collections: state.collections,
+        drafts: state.drafts || {},
+        progress: state.progress || {},
+        tombstones: state.tombstones || emptyTombstones()
+      };
       return JSON.stringify(
         {
           app: 'Podcast DeepRead',
           schemaVersion: SCHEMA_VERSION,
           exportedAt: nowIso(),
-          notes: state.notes,
-          collections: state.collections
+          stats: {
+            notes: dataObj.notes.length,
+            collections: dataObj.collections.length,
+            drafts: Object.keys(dataObj.drafts).length,
+            progress: Object.keys(dataObj.progress).length
+          },
+          data: dataObj
         },
         null,
         2
       );
     }
 
-    async function triggerServerBackup() {
-      if (backendMode !== 'sqlite') return null;
-      const res = await apiRequest('/api/backup', { method: 'POST' });
-      if (res.health) dbInfo = res.health;
-      notifyStatus();
-      return res;
+    async function fetchFullBackupJson() {
+      if (backendMode === 'sqlite') {
+        // Ensure pending edits are flushed before exporting backup
+        if (outbox.length > 0) {
+          await flushOutbox();
+        }
+        const res = await fetch('/api/backup', { cache: 'no-store' });
+        if (!res.ok) {
+          throw new Error('Server backup failed (HTTP ' + res.status + ')');
+        }
+        const text = await res.text();
+        try {
+          const health = await apiRequest('/api/health', { method: 'GET' });
+          dbInfo = health;
+          notifyStatus();
+        } catch {}
+        return text;
+      }
+      return exportBackupJson();
     }
 
     function parseBackup(rawText) {
@@ -867,50 +1065,80 @@
       if (!parsed || typeof parsed !== 'object') {
         throw new Error('Invalid backup format');
       }
-      if (!Array.isArray(parsed.notes) && !Array.isArray(parsed.collections)) {
+      const data = parsed.data && typeof parsed.data === 'object' ? parsed.data : parsed;
+      if (!Array.isArray(data.notes) && !Array.isArray(data.collections)) {
         throw new Error('Missing notes or collections field');
       }
+      const tomb = data.tombstones && typeof data.tombstones === 'object' ? data.tombstones : {};
       return {
-        notes: Array.isArray(parsed.notes) ? parsed.notes.map(normalizeNote) : [],
-        collections: Array.isArray(parsed.collections)
-          ? parsed.collections.map(normalizeCollection).filter((c) => c.name)
-          : []
+        raw: parsed,
+        notes: Array.isArray(data.notes) ? data.notes.map(normalizeNote) : [],
+        collections: Array.isArray(data.collections)
+          ? data.collections.map(normalizeCollection).filter((c) => c.name)
+          : [],
+        drafts: data.drafts && typeof data.drafts === 'object' ? data.drafts : {},
+        progress: data.progress && typeof data.progress === 'object' ? data.progress : {},
+        tombstones: {
+          notes: Array.isArray(tomb.notes) ? tomb.notes : [],
+          collections: Array.isArray(tomb.collections) ? tomb.collections : [],
+          drafts: Array.isArray(tomb.drafts) ? tomb.drafts : []
+        }
       };
     }
 
-    async function importBackup(rawText, mode) {
-      const incoming = parseBackup(rawText);
+    async function importBackup(rawText, mode, options) {
+      const parsed = parseBackup(rawText);
+      const restoreDeleted = Boolean(options && options.restoreDeleted);
+
       if (backendMode === 'sqlite') {
         const res = await apiRequest('/api/import', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             mode: mode === 'replace' ? 'replace' : 'merge',
-            notes: incoming.notes,
-            collections: incoming.collections
+            restoreDeleted,
+            backup: parsed.raw
           })
         });
+        if (res.health) dbInfo = res.health;
+        // Clear stale outbox on replace so old offline ops don't overwrite the restored snapshot
+        if (mode === 'replace') {
+          outbox = [];
+          writeOutbox(outbox);
+        }
         state = normalizeStateObject(res.state);
         saveLocalMirror(state);
         notify();
+        notifyStatus();
         return res.result;
       }
 
+      // Offline browser-only restore
       if (mode === 'replace') {
-        state.notes = incoming.notes;
-        state.collections = incoming.collections;
+        state.notes = parsed.notes;
+        state.collections = parsed.collections;
+        state.drafts = parsed.drafts;
+        state.progress = parsed.progress;
+        state.tombstones = parsed.tombstones;
         commitLocal();
         return {
           mode: 'replace',
-          notesAdded: incoming.notes.length,
+          notesAdded: parsed.notes.length,
           notesUpdated: 0,
-          collectionsAdded: incoming.collections.length
+          collectionsAdded: parsed.collections.length,
+          draftsAdded: Object.keys(parsed.drafts).length,
+          draftsUpdated: 0,
+          progressUpdated: Object.keys(parsed.progress).length
         };
       }
 
+      const deletedNoteIds = new Set((state.tombstones.notes || []).map((t) => t.id));
+      const deletedColIds = new Set((state.tombstones.collections || []).map((t) => t.id));
+
       let collectionsAdded = 0;
       const colById = new Map(state.collections.map((c) => [c.id, c]));
-      incoming.collections.forEach((col) => {
+      parsed.collections.forEach((col) => {
+        if (!restoreDeleted && deletedColIds.has(col.id)) return;
         if (!colById.has(col.id)) {
           state.collections.push(col);
           colById.set(col.id, col);
@@ -920,31 +1148,54 @@
 
       let notesAdded = 0;
       let notesUpdated = 0;
-      const noteIdxById = new Map(state.notes.map((n, i) => [n.id, i]));
-      incoming.notes.forEach((note) => {
-        if (!noteIdxById.has(note.id)) {
+      parsed.notes.forEach((note) => {
+        if (!restoreDeleted && deletedNoteIds.has(note.id)) return;
+        const idx = state.notes.findIndex((n) => n.id === note.id);
+        if (idx === -1) {
           state.notes.unshift(note);
-          noteIdxById.set(note.id, 0);
           notesAdded++;
-        } else {
-          const existingIdx = state.notes.findIndex((n) => n.id === note.id);
-          if (existingIdx >= 0) {
-            const existing = state.notes[existingIdx];
-            if (new Date(note.updatedAt) > new Date(existing.updatedAt)) {
-              state.notes[existingIdx] = note;
-              notesUpdated++;
-            }
-          }
+        } else if (note.updatedAt > state.notes[idx].updatedAt) {
+          state.notes[idx] = note;
+          notesUpdated++;
+        }
+      });
+
+      let draftsAdded = 0;
+      let draftsUpdated = 0;
+      Object.entries(parsed.drafts).forEach(([k, v]) => {
+        if (!state.drafts[k]) {
+          state.drafts[k] = v;
+          draftsAdded++;
+        } else if ((v.updatedAt || '') > (state.drafts[k].updatedAt || '')) {
+          state.drafts[k] = v;
+          draftsUpdated++;
+        }
+      });
+
+      let progressUpdated = 0;
+      Object.entries(parsed.progress).forEach(([k, v]) => {
+        if (!state.progress[k] || (v.updatedAt || '') > (state.progress[k].updatedAt || '')) {
+          state.progress[k] = v;
+          progressUpdated++;
         }
       });
 
       commitLocal();
-      return { mode: 'merge', notesAdded, notesUpdated, collectionsAdded };
+      return {
+        mode: 'merge',
+        notesAdded,
+        notesUpdated,
+        collectionsAdded,
+        draftsAdded,
+        draftsUpdated,
+        progressUpdated
+      };
     }
 
     return {
       initRemote,
       retrySync,
+      flushOutbox,
       getStorageInfo,
       subscribeStatus,
       getState,
@@ -952,6 +1203,7 @@
       getNotes,
       getNote,
       getNotesForParagraph,
+      draftKey,
       createNote,
       updateNote,
       deleteNote,
@@ -971,7 +1223,7 @@
       findParagraphIndex,
       buildMarkdown,
       exportBackupJson,
-      triggerServerBackup,
+      fetchFullBackupJson,
       parseBackup,
       importBackup
     };
@@ -979,6 +1231,7 @@
 
   window.DeepReadStore = {
     STORAGE_KEY,
+    OUTBOX_KEY,
     createStore,
     ensureEpisodeIds,
     makeParagraphId,

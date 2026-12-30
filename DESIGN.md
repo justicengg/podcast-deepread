@@ -128,3 +128,44 @@ Podcast DeepRead
 - 组合为 `seg-{int(round(start))}-{hash8}`
 
 这样即使译文被修订、或前后插入/删除了其他段落，原有笔记依然能精准回到对应原文段落。
+
+---
+
+## 五、V3 架构升级：数据可靠性与长阅读体验
+
+### 1. SQLite Schema v2 与在线迁移
+本地 SQLite 数据库（`user_data/deepread.db`，WAL 模式 + `synchronous=NORMAL`）升级至 `schema_version = 2`：
+- `notes`、`collections`、`drafts` 表新增 `version INTEGER NOT NULL DEFAULT 1` 与 `deleted_at TEXT`（软删除墓碑列）。
+- `progress` 表新增 `version INTEGER NOT NULL DEFAULT 1`。
+- **在线无损升级**：`server.py` 启动时通过 `PRAGMA table_info` 检测旧版 v1 数据库，在 `BEGIN IMMEDIATE` 事务中自动执行 `ALTER TABLE ADD COLUMN` 补齐缺失列并更新 `meta.schema_version = '2'`，完整保留既有笔记、集合、草稿与阅读进度。
+
+### 2. 持久化 Outbox 队列与四态同步模型
+为彻底消除“断线后任意新请求覆盖先前写入失败”的假保存问题，`store.js` 将所有写操作统一收敛至持久化 Outbox 队列（`localStorage['deepread-outbox-v2']`）：
+- **按 `(entity, id)` 合并去重**：连续快速编辑同一条笔记/草稿时合并为最新 payload；删除操作覆盖该实体尚未提交的 upsert，杜绝乱序回写。
+- **单通道原子提交**：`flushOutbox()` 串行发送 `POST /api/sync`，服务端在单个 `BEGIN IMMEDIATE ... COMMIT` 事务内执行整批操作，并返回确认的 `applied` opId 列表。前端**仅移除服务端确认已提交的 opId**。
+- **断线与刷新恢复**：浏览器关闭或刷新后，启动时自动加载未完成的 Outbox 队列并尝试同步。
+- **严格四态 UI**：
+  - `Saving…`（正在提交至 SQLite）
+  - `Local SQLite · Saved`（Outbox 为空且所有变更均已落盘）
+  - `Pending sync (N)`（已暂存本地队列，等待同步）
+  - `Sync failed (N) · Retry`（同步失败，点击触发重试）
+
+### 3. 软删除墓碑与冲突解决
+- **墓碑机制**：删除笔记、高亮、收藏、集合或草稿时，不再物理 `DELETE`，而是写入 `deleted_at` 时间戳并递增 `version`。
+- **普通同步/迁移绝不复活已删数据**：`POST /api/migrate`、`POST /api/sync` 与默认 `Merge` 恢复严格遵守墓碑规则，旧缓存不会让已删除内容死灰复燃。
+- **草稿版本冲突与原子转正**：草稿更新采用 `(updated_at, version)` 统一比较，较新草稿正确覆盖旧草稿；草稿保存为正式笔记时，通过单条 `note.createFromDraft` 原子操作在同一 SQLite 事务内完成“写入笔记 + 标记草稿墓碑”，避免旧草稿重新出现。
+- **多标签页同步**：监听 `window.addEventListener('storage', ...)` 自动拉取最新状态与 Outbox。
+
+### 4. 完整备份 v2（含校验和与安全快照）
+- 覆盖 `notes`、`collections`、`drafts`、`progress` 及 `tombstones`，附带确定性规范化 JSON 的 `sha256:` `checksum` 与统计摘要。
+- **完整性校验**：导入时校验 `checksum`，篡改或损坏文件返回 HTTP 400 拒绝写入，避免半截恢复。
+- **双模式恢复**：
+  - `Merge`（默认遵守墓碑；提供显式勾选 *Also restore items previously deleted* 供用户主动找回历史删除项）
+  - `Replace`（执行前自动生成 `pre-replace-*.json` 安全快照，再于单事务内原子替换）
+- 向后兼容 V1/V2 旧版仅含 `notes` 与 `collections` 的 JSON 备份。
+- 在备份弹窗中展示最近一次成功备份时间，磁盘备份失败时展示可见错误提示。
+
+### 5. 侧栏独立滚动与 Container Query 双语自适应布局
+- **侧栏独立滚动与克制滚动条**：`.sidebar-pane` 采用 `flex: 1 1 0; min-height: 0; overflow-y: auto; scrollbar-gutter: stable;` 与固定底部 `.side-foot` 隔离；滚动条参考 GitHub Primer / Linear 风格，默认隐藏、悬停时浮现 `6px` 柔和圆角滑块。
+- **Container Query 双语布局**：在 `#libraryView` 启用 `container-type: inline-size; container-name: reading-pane;`。当实际阅读区宽度 `<= 760px`（如 `976×768` 窗口或加宽侧栏）时，自动由双栏对照切换为上下对照布局，避免英文频繁折行；同时在栏头提供 `Auto layout` / `Side-by-side` / `Stacked` 手动切换选项。
+

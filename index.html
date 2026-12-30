@@ -180,6 +180,11 @@
             <button data-mode="zh" class="utab" role="tab">Chinese</button>
           </div>
           <div class="columnbar-right">
+            <select id="bilingualLayout" class="layout-select" aria-label="Bilingual layout" title="Bilingual layout">
+              <option value="auto">Auto layout</option>
+              <option value="split">Side-by-side</option>
+              <option value="stacked">Stacked</option>
+            </select>
             <span id="progressText">0% read</span>
           </div>
         </div>
@@ -377,8 +382,9 @@
       <div class="modal-body">
         <p id="backupStorageDesc" class="backup-desc">All notes, highlights, bookmarks, and collections stay locally on your machine.</p>
         <div class="backup-block">
-          <div class="backup-block-title">Export backup</div>
+          <div class="backup-block-title">Export full backup</div>
           <p id="backupSummary" class="modal-hint"></p>
+          <p id="lastBackupInfo" class="backup-meta-line"></p>
           <div class="modal-foot-btns">
             <button type="button" id="downloadBackupBtn" class="primary-btn">
               <span data-icon="download" data-size="13"></span>
@@ -396,7 +402,11 @@
             </label>
             <label class="checkbox-label">
               <input type="radio" name="restoreMode" value="replace">
-              <span>Replace (overwrite all local notes &amp; collections)</span>
+              <span>Replace (overwrite all local notes, drafts &amp; progress)</span>
+            </label>
+            <label class="checkbox-label restore-extra">
+              <input type="checkbox" id="restoreDeletedCheck">
+              <span>Also restore items previously deleted (Merge mode)</span>
             </label>
           </div>
           <input type="file" id="restoreFileInput" accept=".json,application/json" hidden>
