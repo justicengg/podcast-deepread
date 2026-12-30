@@ -41,14 +41,14 @@
       <div class="side-section">
         <button class="side-link active" data-notes-view="all">
           <span class="side-link-left">
-            <span class="nav-ico" data-icon="notes" data-size="15"></span>
+            <span class="nav-ico" data-icon="allNotes" data-size="16"></span>
             <span class="side-link-name">All notes</span>
           </span>
           <span class="quiet-count" id="countAllNotes">0</span>
         </button>
         <button class="side-link" data-notes-view="highlights">
           <span class="side-link-left">
-            <span class="nav-ico" data-icon="bookmark" data-size="15"></span>
+            <span class="nav-ico" data-icon="bookmark" data-size="16"></span>
             <span class="side-link-name">Highlights</span>
           </span>
           <span class="quiet-count" id="countHighlights">0</span>
@@ -59,7 +59,7 @@
         <div class="section-label-row">
           <span class="section-label">Collections</span>
           <button id="newCollectionBtn" class="icon-action-btn" title="New collection" aria-label="New collection">
-            <span data-icon="plus" data-size="14"></span>
+            <span data-icon="plus" data-size="13"></span>
           </button>
         </div>
         <div id="collectionsList" class="side-list"></div>
@@ -152,6 +152,13 @@
                   <button type="button" class="seg-opt" data-layout-opt="stacked">Stack</button>
                 </div>
               </div>
+              <div class="settings-row" id="notesDensityRow">
+                <span class="settings-label">Notes list</span>
+                <div class="seg-track" role="group" aria-label="List density">
+                  <button id="densityCozyBtn" class="seg-opt active" type="button" title="Comfortable view">Cozy</button>
+                  <button id="densityCompactBtn" class="seg-opt" type="button" title="Compact view">Compact</button>
+                </div>
+              </div>
             </div>
             <div class="settings-divider"></div>
             <div class="settings-group settings-data-group">
@@ -216,9 +223,9 @@
     <section id="notesView" hidden>
       <div class="notes-shell">
         <header class="notes-header">
-          <div>
+          <div class="notes-head-title">
             <h1 id="notesHeading">All notes</h1>
-            <p id="notesSubheading" class="notes-subheading"></p>
+            <span id="notesSubheading" class="notes-subheading"></span>
           </div>
           <div class="notes-header-actions" id="collectionActions" hidden>
             <button id="editCollectionBtn" class="quiet-btn">Edit</button>
@@ -228,32 +235,20 @@
 
         <div class="notes-controls">
           <div class="notes-search-wrap">
-            <span class="search-glyph" data-icon="search" data-size="15"></span>
+            <span class="search-glyph" data-icon="search" data-size="14"></span>
             <input id="notesSearch" type="search" placeholder="Search notes…">
           </div>
-          <div class="notes-filters">
-            <select id="notesEpisodeFilter" class="frameless-select" aria-label="Filter by episode">
-              <option value="">All episodes</option>
-            </select>
-            <select id="notesSort" class="frameless-select" aria-label="Sort notes">
-              <option value="updatedAt-desc">Recently edited</option>
-              <option value="createdAt-desc">Newest first</option>
-              <option value="createdAt-asc">Oldest first</option>
-            </select>
-            <div class="notes-filter-spacer"></div>
-            <div class="density-seg" role="group" aria-label="List density">
-              <button id="densityCozyBtn" class="density-btn active" type="button" title="Comfortable view" aria-label="Comfortable view">
-                <span data-icon="listCozy" data-size="14"></span>
-              </button>
-              <button id="densityCompactBtn" class="density-btn" type="button" title="Compact view" aria-label="Compact view">
-                <span data-icon="listCompact" data-size="14"></span>
-              </button>
-            </div>
-            <button id="toggleSelectModeBtn" class="quiet-btn">Select</button>
-            <button id="exportMarkdownBtn" class="quiet-outline-btn">
-              <span>Export</span>
-            </button>
-          </div>
+          <select id="notesEpisodeFilter" class="frameless-select" aria-label="Filter by episode">
+            <option value="">All episodes</option>
+          </select>
+          <select id="notesSort" class="frameless-select" aria-label="Sort notes">
+            <option value="updatedAt-desc">Recently edited</option>
+            <option value="createdAt-desc">Newest first</option>
+            <option value="createdAt-asc">Oldest first</option>
+          </select>
+          <div class="notes-filter-spacer"></div>
+          <button id="toggleSelectModeBtn" class="quiet-text-btn" type="button">Select</button>
+          <button id="exportMarkdownBtn" class="quiet-outline-btn" type="button">Export</button>
         </div>
 
         <div id="activeFilterChips" class="active-filter-chips" hidden></div>

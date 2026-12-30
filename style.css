@@ -3467,5 +3467,509 @@ footer.player:hover .scrubber-top::-webkit-slider-thumb {
   font-weight: 500;
 }
 
+/* ==========================================================================
+   V6 Notes De-Noise, Single-Focus Sidebar & Editorial Note Items
+   ========================================================================== */
+
+/* 1. Unified flat Notes sidebar — ZERO white elevated cards, quiet Collections +, aligned borderless #tags */
+aside .side-link.active,
+.dark aside .side-link.active {
+  background: var(--fill-active);
+  color: var(--ink);
+  font-weight: 500;
+  box-shadow: none;
+  border-color: transparent;
+}
+
+aside .icon-action-btn {
+  width: 22px;
+  height: 22px;
+  margin-right: -5px;
+  border-radius: 5px;
+  color: var(--muted-2);
+  opacity: 0.45;
+  transition: opacity 0.14s, background 0.14s, color 0.14s;
+}
+
+aside .side-section:hover .icon-action-btn,
+aside .icon-action-btn:focus-visible {
+  opacity: 0.85;
+}
+
+aside .icon-action-btn:hover {
+  opacity: 1;
+  background: var(--fill-hover);
+  color: var(--ink);
+}
+
+/* Borderless flow #tags aligned strictly to the 10px left rail */
+#sidebarTags.side-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 4px;
+  padding: 0 3px;
+}
+
+#sidebarTags .tag-chip {
+  padding: 3px 7px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  box-shadow: none;
+  font-size: 12.5px;
+  color: var(--muted);
+  transition: background 0.14s, color 0.14s;
+}
+
+#sidebarTags .tag-chip:hover {
+  background: var(--fill-hover);
+  color: var(--ink);
+}
+
+#sidebarTags .tag-chip.active,
+.dark #sidebarTags .tag-chip.active {
+  background: var(--fill-active);
+  color: var(--ink);
+  font-weight: 500;
+  border: 0;
+}
+
+/* 2. Notes Header: clean sans-serif, ZERO horizontal divider */
+.notes-shell {
+  max-width: 720px;
+}
+
+.notes-header {
+  border-bottom: 0;
+  padding-bottom: 0;
+  margin-bottom: 18px;
+  align-items: center;
+}
+
+.notes-head-title {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+}
+
+.notes-head-title #notesHeading {
+  margin: 0;
+  font-family: var(--sans);
+  font-size: 20px;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+}
+
+.notes-head-title .notes-subheading {
+  margin: 0;
+  font-size: 13px;
+  color: var(--muted-2);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 3. Single-row Frameless Notes Control Bar (replaces 2 rows of 6 bordered boxes) */
+.notes-controls {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 34px;
+  flex-wrap: nowrap;
+}
+
+.notes-controls .notes-search-wrap {
+  flex: 0 1 200px;
+  min-width: 140px;
+  height: 30px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 7px;
+  background: var(--fill-hover);
+  box-shadow: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  transition: background 0.14s, flex-basis 0.18s;
+}
+
+.notes-controls .notes-search-wrap:focus-within {
+  background: var(--fill-active);
+  flex-basis: 230px;
+  border: 0;
+  box-shadow: none;
+}
+
+.notes-controls .notes-search-wrap input,
+#notesSearch,
+.dark #notesSearch,
+#notesSearch:focus,
+.dark #notesSearch:focus {
+  width: 100%;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  font-size: 13px;
+  color: var(--ink);
+}
+
+#notesSearch::placeholder {
+  color: var(--muted-2);
+}
+
+.notes-controls .notes-search-wrap .search-glyph {
+  position: static;
+  transform: none;
+  pointer-events: none;
+  color: var(--muted-2);
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.notes-controls select.frameless-select,
+.dark .notes-controls select.frameless-select {
+  height: 30px;
+  max-width: 138px;
+  padding: 0 22px 0 7px;
+  border: 0;
+  border-radius: 6px;
+  background-color: transparent;
+  box-shadow: none;
+  font-size: 12.5px;
+  color: var(--muted);
+  cursor: pointer;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  transition: background-color 0.14s, color 0.14s;
+}
+
+.notes-controls select.frameless-select:hover,
+.notes-controls select.frameless-select:focus {
+  background-color: var(--fill-hover);
+  color: var(--ink);
+  border: 0;
+  box-shadow: none;
+}
+
+.notes-controls .notes-filter-spacer {
+  flex: 1;
+  min-width: 8px;
+}
+
+.notes-controls .quiet-text-btn,
+.notes-controls .quiet-outline-btn {
+  height: 28px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  box-shadow: none;
+  font-size: 12.5px;
+  color: var(--muted);
+  white-space: nowrap;
+  transition: background 0.14s, color 0.14s;
+}
+
+.notes-controls .quiet-text-btn:hover,
+.notes-controls .quiet-outline-btn:hover {
+  background: var(--fill-hover);
+  color: var(--ink);
+}
+
+.notes-controls .quiet-text-btn.is-active {
+  background: var(--fill-active);
+  color: var(--ink);
+  font-weight: 500;
+}
+
+.notes-controls .quiet-outline-btn.is-emphasized,
+.dark .notes-controls .quiet-outline-btn.is-emphasized {
+  background: var(--ink);
+  color: var(--bg);
+  font-weight: 500;
+  padding: 0 11px;
+}
+
+@media (max-width: 680px) {
+  .notes-controls {
+    flex-wrap: wrap;
+  }
+}
+
+/* 4. 3-Layer Editorial Note Items — ZERO dividers, ZERO left quote stripes, flush-right date + hover actions */
+.notes-list {
+  display: flex;
+  flex-direction: column;
+  gap: 38px;
+}
+
+.notes-list.is-compact {
+  gap: 20px;
+}
+
+.notes-list .note-item {
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.note-item-main {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.note-item .note-body {
+  margin: 0;
+  font-size: 15.5px;
+  line-height: 1.72;
+  color: var(--ink);
+}
+
+.notes-list.is-compact .note-body {
+  font-size: 14.5px;
+  line-height: 1.6;
+}
+
+/* Stripeless editorial quote — NO border-left! */
+.note-item .note-quote-inline,
+.dark .note-item .note-quote-inline {
+  margin: 0;
+  padding: 0 0 0 14px;
+  border: 0;
+  border-left: 0;
+  background: transparent;
+  font-family: var(--serif);
+  font-size: 14px;
+  line-height: 1.62;
+  color: var(--muted);
+  position: relative;
+}
+
+.note-item .note-quote-inline::before {
+  content: "“";
+  position: absolute;
+  left: 0;
+  top: -1px;
+  color: var(--muted-2);
+  font-family: var(--serif);
+  font-size: 16px;
+}
+
+.note-item .note-quote-inline.is-zh {
+  font-family: var(--sans);
+  font-size: 13.5px;
+}
+
+.notes-list.is-compact .note-quote-inline {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Borderless bilingual context expansion (zero borders, zero all-caps eyebrows) */
+.note-item .note-context-expand {
+  margin: 2px 0 0;
+  padding: 14px 16px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--fill-hover);
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 20px;
+}
+
+.note-item .note-context-expand .en {
+  margin: 0;
+  font-family: var(--serif);
+  font-size: 13.5px;
+  line-height: 1.65;
+  color: var(--ink-2);
+}
+
+.note-item .note-context-expand .zh {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.72;
+  color: var(--ink-2);
+}
+
+/* Layer 3: Unified Meta + Flush-Right Date & Hover-Revealed Actions */
+.note-foot {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  font-size: 12px;
+  color: var(--muted-2);
+  flex-wrap: nowrap;
+  margin-top: 2px;
+}
+
+.note-meta-left {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.note-meta-left .note-ep-label {
+  color: var(--muted);
+  font-weight: 400;
+}
+
+.note-meta-left .note-meta-dot {
+  opacity: 0.45;
+}
+
+.note-meta-left .timestamp {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+  gap: 4px;
+}
+
+.note-meta-left .timestamp .icon {
+  opacity: 0.75;
+  transform: none;
+}
+
+.note-meta-left .timestamp:hover,
+.note-meta-left .timestamp.is-playing {
+  color: var(--ink);
+  font-weight: 500;
+}
+
+.note-meta-left .note-jump-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+  border-bottom: 1px solid transparent;
+  transition: color 0.14s, border-color 0.14s;
+}
+
+.note-meta-left .note-jump-btn:hover {
+  color: var(--ink);
+  border-bottom-color: var(--ink-2);
+}
+
+.note-meta-left .note-col-badge {
+  padding: 1px 6px;
+  border: 0;
+  border-radius: 4px;
+  background: var(--fill-hover);
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+.note-meta-left .note-col-badge:hover {
+  background: var(--fill-active);
+  color: var(--ink);
+}
+
+.note-meta-left .note-tag-badge {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--muted-2);
+  font-size: 11.5px;
+}
+
+.note-meta-left .note-tag-badge:hover {
+  color: var(--ink);
+}
+
+.note-meta-right {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  flex-shrink: 0;
+  margin-left: auto;
+  white-space: nowrap;
+  position: relative;
+  min-height: 20px;
+}
+
+.note-hover-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  position: absolute;
+  right: 0;
+  top: 50%;
+  transform: translateY(-50%);
+  padding-left: 16px;
+  background: linear-gradient(90deg, transparent, var(--bg) 16px);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.15s ease;
+}
+
+.note-item:hover .note-hover-actions,
+.note-item:focus-within .note-hover-actions,
+.note-item.has-open-context .note-hover-actions,
+.note-item.has-open-menu .note-hover-actions {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.note-item:hover .note-time-stamp,
+.note-item:focus-within .note-time-stamp,
+.note-item.has-open-context .note-time-stamp,
+.note-item.has-open-menu .note-time-stamp,
+.note-item:hover .note-saved-indicator,
+.note-item:focus-within .note-saved-indicator,
+.note-item.has-open-context .note-saved-indicator,
+.note-item.has-open-menu .note-saved-indicator {
+  opacity: 0;
+}
+
+.note-hover-actions .note-action-link {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font-size: 12px;
+  color: var(--muted-2);
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  transition: color 0.14s;
+}
+
+.note-hover-actions .note-action-link:hover {
+  color: var(--ink);
+}
+
+.note-saved-indicator {
+  display: inline-flex;
+  align-items: center;
+  color: var(--muted);
+  transition: opacity 0.15s ease;
+}
+
+.note-meta-right .note-time-stamp {
+  font-size: 11.5px;
+  color: var(--muted-2);
+  font-variant-numeric: tabular-nums;
+  transition: opacity 0.15s ease;
+}
+
+
 
 

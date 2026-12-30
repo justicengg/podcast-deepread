@@ -417,8 +417,10 @@
     const isLib = next === 'library';
     $('navLibrary').classList.toggle('active', isLib);
     $('navLibrary').setAttribute('aria-selected', String(isLib));
-    $('navNotes').classList.toggle('active', !isLib);
+    // Single-focus sidebar: in Notes, the active sub-view (All notes / Highlights / Collection) owns the highlight
+    $('navNotes').classList.toggle('active', false);
     $('navNotes').setAttribute('aria-selected', String(!isLib));
+    if ($('notesCountBadge')) $('notesCountBadge').hidden = !isLib;
 
     $('sidebarLibraryPane').hidden = !isLib;
     $('sidebarNotesPane').hidden = isLib;
@@ -1583,7 +1585,9 @@
     const tagBox = $('sidebarTags');
     tagBox.replaceChildren();
     tags.forEach(({ name, count }) => {
-      const chip = el('button', 'tag-chip', '#' + name + ' ' + count);
+      const chip = el('button', 'tag-chip', '#' + name);
+      chip.type = 'button';
+      chip.title = count + (count === 1 ? ' note' : ' notes');
       if (notesFilter.tag === name) chip.classList.add('active');
       chip.onclick = () => {
         notesFilter.tag = notesFilter.tag === name ? '' : name;
@@ -1796,10 +1800,13 @@
 
     $('bulkBar').hidden = !selectMode;
     $('toggleSelectModeBtn').textContent = selectMode ? 'Done' : 'Select';
+    $('toggleSelectModeBtn').classList.toggle('is-active', selectMode);
     $('bulkCount').textContent = selectedNoteIds.size + ' selected';
     const exportBtn = $('exportMarkdownBtn');
     if (exportBtn) {
-      exportBtn.classList.toggle('is-emphasized', selectMode && selectedNoteIds.size > 0);
+      const hasSel = selectMode && selectedNoteIds.size > 0;
+      exportBtn.classList.toggle('is-emphasized', hasSel);
+      exportBtn.textContent = hasSel ? 'Export (' + selectedNoteIds.size + ')' : 'Export';
     }
 
     const container = $('notesList');
@@ -1820,7 +1827,7 @@
         )
       );
       if (!hasFilter) {
-        const goBtn = el('button', 'primary-btn', 'Back to Library');
+        const goBtn = el('button', 'primary-btn', 'Return to Library');
         goBtn.onclick = () => setWorkspace('library');
         empty.append(goBtn);
       }
@@ -1828,8 +1835,23 @@
       return;
     }
 
+    const formatShortDate = (iso) => {
+      try {
+        return new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+      } catch {
+        return '';
+      }
+    };
+
     list.forEach((note) => {
-      const item = el('article', 'note-item' + (playingNoteId === note.id ? ' is-playing' : ''));
+      const isExpanded = expandedNoteIds.has(note.id);
+      const item = el(
+        'article',
+        'note-item' +
+          (playingNoteId === note.id ? ' is-playing' : '') +
+          (isExpanded ? ' has-open-context' : '') +
+          (openMoreMenuNoteId === note.id ? ' has-open-menu' : '')
+      );
       item.dataset.noteId = note.id;
 
       const top = el('div', 'note-item-top');
@@ -1842,9 +1864,11 @@
           if (check.checked) selectedNoteIds.add(note.id);
           else selectedNoteIds.delete(note.id);
           $('bulkCount').textContent = selectedNoteIds.size + ' selected';
-          const exportBtn = $('exportMarkdownBtn');
-          if (exportBtn) {
-            exportBtn.classList.toggle('is-emphasized', selectMode && selectedNoteIds.size > 0);
+          const eb = $('exportMarkdownBtn');
+          if (eb) {
+            const hasSel = selectMode && selectedNoteIds.size > 0;
+            eb.classList.toggle('is-emphasized', hasSel);
+            eb.textContent = hasSel ? 'Export (' + selectedNoteIds.size + ')' : 'Export';
           }
         };
         top.append(check);
@@ -1874,122 +1898,97 @@
         });
         main.append(composer);
       } else {
-        // 1. Personal thought (primary visual focus)
+        // Layer 1: Personal thought (primary visual focus)
         if (note.content) {
           main.append(el('p', 'note-body', note.content));
-          // 2. Linked quote excerpt
+          // Layer 2: Stripeless editorial quote excerpt
           if (note.selectedText) {
-            main.append(el('blockquote', 'note-quote-inline', note.selectedText));
+            const isZh = /[\u4e00-\u9fff]/.test(note.selectedText);
+            main.append(el('p', 'note-quote-inline' + (isZh ? ' is-zh' : ''), note.selectedText));
           }
         } else {
-          main.append(el('blockquote', 'note-body-empty', note.selectedText || '(Empty excerpt)'));
+          const txt = note.selectedText || '(Empty excerpt)';
+          const isZh = /[\u4e00-\u9fff]/.test(txt);
+          main.append(el('p', 'note-body-empty note-quote-inline' + (isZh ? ' is-zh' : ''), txt));
         }
 
-        // Expandable full bilingual context
-        const isExpanded = expandedNoteIds.has(note.id);
+        // Expandable full bilingual context (borderless soft surface, zero all-caps eyebrows)
         if (isExpanded && (note.enParagraph || note.zhParagraph)) {
           const ctx = el('div', 'note-context-expand');
-          if (note.enParagraph) {
-            const enWrap = el('div');
-            enWrap.append(el('div', 'note-context-label', 'ENGLISH'), el('p', 'en', note.enParagraph));
-            ctx.append(enWrap);
-          }
-          if (note.zhParagraph) {
-            const zhWrap = el('div');
-            zhWrap.append(el('div', 'note-context-label', 'CHINESE'), el('p', 'zh', note.zhParagraph));
-            ctx.append(zhWrap);
-          }
+          if (note.enParagraph) ctx.append(el('p', 'en', note.enParagraph));
+          if (note.zhParagraph) ctx.append(el('p', 'zh', note.zhParagraph));
           main.append(ctx);
         }
 
-        // 3. Source episode, speaker & in-place audio timestamp
-        const metaRow = el('div', 'note-meta-row');
-        const epTitle = note.episodeName || note.episodeTitle || note.episodeId;
-        metaRow.append(el('span', 'note-ep-label', epTitle));
-        if (note.speaker) {
-          metaRow.append(el('span', 'note-meta-dot', '·'), el('span', '', note.speaker));
-        }
+        // Layer 3: Unified meta left + flush-right date & hover-revealed actions
+        const foot = el('div', 'note-foot');
+        const metaLeft = el('div', 'note-meta-left');
 
-        const timeBtn = el('button', 'timestamp');
+        const epTitle = note.episodeName || note.episodeTitle || note.episodeId;
+        metaLeft.append(el('span', 'note-ep-label', epTitle));
+
+        const timeBtn = el('button', 'timestamp' + (playingNoteId === note.id ? ' is-playing' : ''));
         timeBtn.append(Icons.el('play', 11), document.createTextNode(fmt(note.start)));
         timeBtn.type = 'button';
         timeBtn.title = 'Play audio in Notes at ' + fmt(note.start);
         timeBtn.onclick = () => playNoteAudioInPlace(note);
-        metaRow.append(timeBtn);
+        metaLeft.append(el('span', 'note-meta-dot', '·'), timeBtn);
 
         const jumpBtn = el('button', 'note-jump-btn');
-        jumpBtn.append(document.createTextNode('Source'), Icons.el('arrowUpRight', 13));
+        jumpBtn.append(document.createTextNode('Source'), Icons.el('arrowUpRight', 12));
         jumpBtn.type = 'button';
         jumpBtn.title = 'Jump to paragraph in Library';
         jumpBtn.onclick = () => jumpToNoteSource(note);
-        metaRow.append(jumpBtn);
-        main.append(metaRow);
+        metaLeft.append(el('span', 'note-meta-dot', '·'), jumpBtn);
 
-        // 4. Collections & tags
-        if (note.collectionIds.length || note.tags.length) {
-          const badgeRow = el('div', 'note-badges-row');
-          note.collectionIds.forEach((cid) => {
-            const c = colMap.get(cid);
-            if (!c) return;
-            const b = el('button', 'note-col-badge');
-            b.append(Icons.el('collection', 11), document.createTextNode(c.name));
-            b.type = 'button';
-            b.onclick = () => {
-              notesFilter.view = 'collection';
-              notesFilter.collectionId = c.id;
-              renderNotesSidebar();
-              renderNotesView();
-            };
-            badgeRow.append(b);
-          });
-          note.tags.forEach((t) => {
-            const tb = el('button', 'note-tag-badge', '#' + t);
-            tb.type = 'button';
-            tb.onclick = () => {
-              notesFilter.tag = notesFilter.tag === t ? '' : t;
-              renderNotesSidebar();
-              renderNotesView();
-            };
-            badgeRow.append(tb);
-          });
-          main.append(badgeRow);
-        }
+        note.collectionIds.forEach((cid) => {
+          const c = colMap.get(cid);
+          if (!c) return;
+          const b = el('button', 'note-col-badge', c.name);
+          b.type = 'button';
+          b.onclick = () => {
+            notesFilter.view = 'collection';
+            notesFilter.collectionId = c.id;
+            renderNotesSidebar();
+            renderNotesView();
+          };
+          metaLeft.append(b);
+        });
 
-        // 5. Minimal primary actions + overflow menu for Edit/Delete
-        const actRow = el('div', 'note-actions-row');
-        const leftActs = el('div', 'note-actions-left');
+        note.tags.forEach((t) => {
+          const tb = el('button', 'note-tag-badge', '#' + t);
+          tb.type = 'button';
+          tb.onclick = () => {
+            notesFilter.tag = notesFilter.tag === t ? '' : t;
+            renderNotesSidebar();
+            renderNotesView();
+          };
+          metaLeft.append(tb);
+        });
+
+        const metaRight = el('div', 'note-meta-right');
+        const hoverActs = el('div', 'note-hover-actions');
 
         if (note.enParagraph || note.zhParagraph) {
-          const expBtn = el('button', 'note-action-link');
-          expBtn.append(
-            Icons.el(isExpanded ? 'collapse' : 'expand', 13),
-            document.createTextNode(isExpanded ? 'Hide context' : 'Context')
-          );
+          const expBtn = el('button', 'note-action-link', isExpanded ? 'Hide context' : 'Context');
           expBtn.type = 'button';
           expBtn.onclick = () => {
             if (expandedNoteIds.has(note.id)) expandedNoteIds.delete(note.id);
             else expandedNoteIds.add(note.id);
             renderNotesView();
           };
-          leftActs.append(expBtn);
+          hoverActs.append(expBtn);
         }
 
-        const starBtn = el('button', 'note-action-link' + (note.isStarred ? ' starred' : ''));
-        starBtn.append(
-          Icons.el(note.isStarred ? 'bookmarkFilled' : 'bookmark', 13),
-          document.createTextNode(note.isStarred ? 'Saved' : 'Save')
-        );
+        const starBtn = el('button', 'note-action-link' + (note.isStarred ? ' starred' : ''), note.isStarred ? 'Saved' : 'Save');
         starBtn.type = 'button';
         starBtn.onclick = () => {
           store.toggleNoteStar(note.id);
         };
-        leftActs.append(starBtn);
-
-        const rightActs = el('div', 'note-actions-right');
-        rightActs.append(el('span', 'note-time-stamp', formatDateTime(note.updatedAt)));
+        hoverActs.append(starBtn);
 
         const moreWrap = el('div', 'note-more-wrap');
-        const moreBtn = el('button', 'tool-icon-btn');
+        const moreBtn = el('button', 'note-action-link note-more-trigger');
         moreBtn.type = 'button';
         moreBtn.setAttribute('aria-label', 'More actions');
         moreBtn.title = 'More actions';
@@ -2028,13 +2027,27 @@
           const willOpen = openMoreMenuNoteId !== note.id;
           openMoreMenuNoteId = willOpen ? note.id : null;
           document.querySelectorAll('.note-more-menu').forEach((m) => (m.hidden = true));
+          document.querySelectorAll('.note-item.has-open-menu').forEach((elItem) => elItem.classList.remove('has-open-menu'));
           menu.hidden = !willOpen;
+          item.classList.toggle('has-open-menu', willOpen);
         };
         moreWrap.append(moreBtn, menu);
-        rightActs.append(moreWrap);
+        hoverActs.append(moreWrap);
+        metaRight.append(hoverActs);
 
-        actRow.append(leftActs, rightActs);
-        main.append(actRow);
+        if (note.isStarred) {
+          const savedMark = el('span', 'note-saved-indicator');
+          savedMark.title = 'Saved';
+          savedMark.append(Icons.el('bookmarkFilled', 12));
+          metaRight.append(savedMark);
+        }
+
+        const dateEl = el('span', 'note-time-stamp', formatShortDate(note.updatedAt));
+        dateEl.title = formatDateTime(note.updatedAt);
+        metaRight.append(dateEl);
+
+        foot.append(metaLeft, metaRight);
+        main.append(foot);
       }
 
       top.append(main);
