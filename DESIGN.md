@@ -169,3 +169,28 @@ Podcast DeepRead
 - **侧栏独立滚动与克制滚动条**：`.sidebar-pane` 采用 `flex: 1 1 0; min-height: 0; overflow-y: auto; scrollbar-gutter: stable;` 与固定底部 `.side-foot` 隔离；滚动条参考 GitHub Primer / Linear 风格，默认隐藏、悬停时浮现 `6px` 柔和圆角滑块。
 - **Container Query 双语布局**：在 `#libraryView` 启用 `container-type: inline-size; container-name: reading-pane;`。当实际阅读区宽度 `<= 760px`（如 `976×768` 窗口或加宽侧栏）时，自动由双栏对照切换为上下对照布局，避免英文频繁折行；同时在栏头提供 `Auto layout` / `Side-by-side` / `Stacked` 手动切换选项。
 
+---
+
+## 六、V3.1 专项加固：恢复代次、持久化幂等与多标签页并发控制
+
+### 1. SQLite Schema v3（在线无损升级 `v1 / v2 → v3`）
+- `meta` 新增单调递增键 `db_generation`（初始为 `'1'`），每次执行 **Replace** 完整替换恢复时在同一个 `BEGIN IMMEDIATE ... COMMIT` 事务内原子递增（`G → G + 1`）。
+- 新增持久化操作去重表 `processed_ops(op_id PRIMARY KEY, db_generation, entity, action, target_id, payload_hash, status, processed_at)`，保留最近 `MAX_PROCESSED_OPS = 5000` 条记录以兼顾长期去重与空间收敛。
+- Replace 恢复时有意保留 `processed_ops`，确保历史删除操作在恢复或重启后重放仍能被识别为幂等重复。
+
+### 2. 恢复代次（Database Generation）防旧缓存复活
+- 客户端本地镜像（`deepread-notes-v1`）与 Outbox 中每条操作均携带 `dbGeneration`。
+- `POST /api/migrate` 与 `POST /api/sync` 校验客户端代次：当服务端 `db_generation > 1` 且收到更旧代次（或无代次旧缓存）的自动迁移/操作重放时，返回 HTTP `409`（`code: 'stale_generation'`）拒绝写入，彻底阻止 Replace 恢复后已被移除的数据被旧缓存重新写回。
+- 客户端收到 `stale_generation` 时，不会静默丢弃旧代次中尚未同步的用户编辑，而是将其转入 `localStorage['deepread-conflicts-v1']`，通过顶部克制提示栏与备份弹窗的 **Review & Recover** 提供一键恢复（按新代次重新提交）或忽略。
+
+### 3. 持久化操作幂等与内容冲突检测
+- `apply_sync_ops` 在同一 SQLite 事务内完成：`processed_ops` 查重 → 代次校验 → 实体变更 → 写入 `processed_ops`。
+- 相同 `opId` 且语义内容哈希（`payload_hash`，已做整数值浮点规范化以保证 Python/JS 往返一致）一致：直接返回 `duplicates` 并确认，不再重复执行（跨服务重启及备份恢复后依然生效）。
+- 相同 `opId` 但 `payload_hash` 不同：回滚事务并返回 HTTP `409`（`code: 'op_id_conflict'`），客户端将该异常操作隔离至冲突列表以免阻塞队列。
+
+### 4. 多标签页并发控制
+- **Web Locks API 互斥**：`flushOutbox` 与 `importBackup` 通过 `navigator.locks.request('deepread-sync-flush', ...)` 串行化（无 Web Locks 环境自动降级为进程内 Promise 锁）。
+- **防队列覆盖**：`enqueueOp` 与 `flushOutbox` 在写入 `localStorage` Outbox 前均重新读取最新磁盘队列，仅按服务端确认的 `applied` `opId` 移除已完成操作，确保同步期间其他标签页追加的新操作绝不丢失。
+- **实时跨标签页广播**：结合 `BroadcastChannel('deepread-sync-v3')` 与 `storage` 事件，任意标签页的新增、编辑、删除、草稿转正或 Replace 代次变更都会即时同步至兄弟标签页；若并发编辑命中版本落后（`conflict_stale`），服务端返回 `version_conflict` 并由客户端保存在可恢复冲突列表中。
+
+

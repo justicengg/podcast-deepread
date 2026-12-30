@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
-"""Local-first server for Podcast DeepRead (V3).
+"""Local-first server for Podcast DeepRead (V3.1).
 
 Features:
 - Serves static reader files (index.html, app.js, style.css, etc.)
-- SQLite (WAL mode) Schema v2 with automatic v1 -> v2 online migration
+- SQLite (WAL mode) Schema v3 with automatic v1/v2 -> v3 online migration
+- Database generation tracking (db_generation) to block stale-cache / stale-outbox replays after Replace restore
+- Persistent operation idempotency log (processed_ops) with payload hash conflict detection
 - Soft-delete tombstones & versioned conflict resolution (prevents deleted item resurrection)
 - Atomic /api/sync Outbox batch transaction endpoint (including atomic draft -> note promotion)
-- Full Backup v2 (notes, collections, drafts, progress, tombstones) with SHA-256 checksum & v1 compatibility
+- Full Backup v3 (notes, collections, drafts, progress, tombstones, dbGeneration) with SHA-256 checksum & v1/v2 compatibility
 - Rolling automatic JSON backups with visible status & failure reporting
 - RFC 7233 HTTP Range streaming for local podcast audio files (/api/audio?id=...)
 
@@ -30,22 +32,55 @@ from pathlib import Path
 from typing import Any
 
 ROOT = Path(__file__).resolve().parent
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 BACKUP_INTERVAL_SECONDS = 600
 MAX_BACKUPS = 20
+MAX_PROCESSED_OPS = 5000
+
+
+class SyncConflictError(Exception):
+    """Raised when a sync or migration request violates idempotency or generation rules."""
+
+    def __init__(self, code: str, message: str, details: dict[str, Any] | None = None):
+        super().__init__(message)
+        self.code = code
+        self.details = details or {}
 
 
 def now_iso() -> str:
     return datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
 
 
+def _normalize_for_canonical(obj: Any) -> Any:
+    if isinstance(obj, bool):
+        return obj
+    if isinstance(obj, float) and obj.is_integer():
+        return int(obj)
+    if isinstance(obj, dict):
+        return {k: _normalize_for_canonical(v) for k, v in obj.items()}
+    if isinstance(obj, list):
+        return [_normalize_for_canonical(v) for v in obj]
+    return obj
+
+
 def canonical_json(obj: Any) -> str:
-    return json.dumps(obj, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    return json.dumps(_normalize_for_canonical(obj), ensure_ascii=False, sort_keys=True, separators=(",", ":"))
 
 
 def compute_checksum(data_obj: Any) -> str:
     digest = hashlib.sha256(canonical_json(data_obj).encode("utf-8")).hexdigest()
     return f"sha256:{digest}"
+
+
+def compute_op_hash(op: dict[str, Any]) -> str:
+    """Deterministic SHA-256 hash of an operation's semantic content for idempotency conflict detection."""
+    semantic = {
+        "entity": str(op.get("entity", "")),
+        "action": str(op.get("action", "")),
+        "id": str(op.get("id", "")),
+        "payload": op.get("payload") if op.get("payload") is not None else {},
+    }
+    return compute_checksum(semantic)
 
 
 def is_newer_version(
@@ -188,11 +223,22 @@ class DeepReadDB:
                         updated_at TEXT NOT NULL,
                         version INTEGER NOT NULL DEFAULT 1
                     );
+                    CREATE TABLE IF NOT EXISTS processed_ops (
+                        op_id TEXT PRIMARY KEY,
+                        db_generation INTEGER NOT NULL,
+                        entity TEXT NOT NULL,
+                        action TEXT NOT NULL,
+                        target_id TEXT NOT NULL DEFAULT '',
+                        payload_hash TEXT NOT NULL,
+                        status TEXT NOT NULL DEFAULT 'applied',
+                        processed_at TEXT NOT NULL
+                    );
+                    CREATE INDEX IF NOT EXISTS idx_processed_ops_time ON processed_ops(processed_at DESC);
                     """
                 )
 
                 conn.execute("BEGIN IMMEDIATE")
-                # Online Schema v1 -> v2 migration for existing databases
+                # Online Schema v1/v2 -> v3 migration for existing databases
                 for table in ("notes", "collections", "drafts"):
                     cols = self._table_columns(conn, table)
                     if "version" not in cols:
@@ -209,6 +255,9 @@ class DeepReadDB:
                     (str(SCHEMA_VERSION),),
                 )
                 conn.execute(
+                    "INSERT OR IGNORE INTO meta(key, value) VALUES('db_generation', '1')"
+                )
+                conn.execute(
                     "INSERT OR IGNORE INTO meta(key, value) VALUES('updated_at', ?)",
                     (now_iso(),),
                 )
@@ -219,6 +268,38 @@ class DeepReadDB:
                 raise
             finally:
                 conn.close()
+
+    def _get_generation_conn(self, conn: sqlite3.Connection) -> int:
+        row = conn.execute("SELECT value FROM meta WHERE key='db_generation'").fetchone()
+        try:
+            return max(1, int(row["value"])) if row else 1
+        except (TypeError, ValueError):
+            return 1
+
+    def _bump_generation_conn(self, conn: sqlite3.Connection) -> int:
+        next_gen = self._get_generation_conn(conn) + 1
+        conn.execute(
+            "INSERT INTO meta(key, value) VALUES('db_generation', ?) "
+            "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+            (str(next_gen),),
+        )
+        return next_gen
+
+    def _prune_processed_ops_conn(self, conn: sqlite3.Connection) -> None:
+        count = conn.execute("SELECT COUNT(*) FROM processed_ops").fetchone()[0]
+        if count > MAX_PROCESSED_OPS:
+            excess = count - MAX_PROCESSED_OPS
+            conn.execute(
+                """
+                DELETE FROM processed_ops
+                WHERE op_id IN (
+                    SELECT op_id FROM processed_ops
+                    ORDER BY processed_at ASC
+                    LIMIT ?
+                )
+                """,
+                (excess,),
+            )
 
     def _load_last_backup_info(self) -> None:
         backups = sorted(self.backups_dir.glob("deepread-backup-*.json"))
@@ -330,9 +411,11 @@ class DeepReadDB:
 
         meta_row = conn.execute("SELECT value FROM meta WHERE key='updated_at'").fetchone()
         updated_at = meta_row["value"] if meta_row else now_iso()
+        db_gen = self._get_generation_conn(conn)
 
         result: dict[str, Any] = {
             "schemaVersion": SCHEMA_VERSION,
+            "dbGeneration": db_gen,
             "updatedAt": updated_at,
             "notes": active_notes,
             "collections": active_cols,
@@ -362,11 +445,14 @@ class DeepReadDB:
                 notes_count = conn.execute("SELECT COUNT(*) FROM notes WHERE deleted_at IS NULL").fetchone()[0]
                 cols_count = conn.execute("SELECT COUNT(*) FROM collections WHERE deleted_at IS NULL").fetchone()[0]
                 drafts_count = conn.execute("SELECT COUNT(*) FROM drafts WHERE deleted_at IS NULL").fetchone()[0]
+                ops_count = conn.execute("SELECT COUNT(*) FROM processed_ops").fetchone()[0]
                 schema_row = conn.execute("SELECT value FROM meta WHERE key='schema_version'").fetchone()
                 return {
                     "ok": True,
                     "storage": "sqlite",
                     "schemaVersion": int(schema_row["value"]) if schema_row else SCHEMA_VERSION,
+                    "dbGeneration": self._get_generation_conn(conn),
+                    "processedOpsCount": ops_count,
                     "dbPath": str(self.db_path),
                     "backupsDir": str(self.backups_dir),
                     "notesCount": notes_count,
@@ -387,7 +473,7 @@ class DeepReadDB:
         allow_resurrect: bool = False,
         force: bool = False,
     ) -> str:
-        """Returns 'added', 'updated', or 'skipped'."""
+        """Returns 'added', 'updated', 'skipped', 'skipped_deleted', or 'conflict_stale'."""
         nid = str(n.get("id", "")).strip()
         if not nid:
             return "skipped"
@@ -395,9 +481,15 @@ class DeepReadDB:
         inc_updated = str(n.get("updatedAt") or now)
         inc_version = int(n.get("version") or 1)
         inc_deleted = n.get("deletedAt") or None
+        tags = n.get("tags") if isinstance(n.get("tags"), list) else []
+        col_ids = n.get("collectionIds") if isinstance(n.get("collectionIds"), list) else []
+        inc_content = str(n.get("content", ""))
+        inc_tags_json = json.dumps(tags, ensure_ascii=False)
+        inc_cols_json = json.dumps(col_ids, ensure_ascii=False)
 
         existing = conn.execute(
-            "SELECT updated_at, version, deleted_at FROM notes WHERE id = ?", (nid,)
+            "SELECT updated_at, version, deleted_at, content, tags_json, collection_ids_json FROM notes WHERE id = ?",
+            (nid,),
         ).fetchone()
 
         if existing and not force:
@@ -407,9 +499,8 @@ class DeepReadDB:
 
             # Never resurrect a tombstoned note during normal sync/migration
             if cur_deleted and not inc_deleted and not allow_resurrect:
-                return "skipped"
+                return "skipped_deleted"
             if not cur_deleted and inc_deleted:
-                # Tombstone incoming: apply if >= current or always honor delete when newer/equal
                 if inc_updated < cur_updated and inc_version <= cur_version:
                     return "skipped"
             elif cur_deleted and inc_deleted:
@@ -417,10 +508,14 @@ class DeepReadDB:
                     return "skipped"
             elif not cur_deleted and not inc_deleted:
                 if not is_newer_version(inc_updated, inc_version, cur_updated, cur_version):
+                    if (
+                        existing["content"] != inc_content
+                        or existing["tags_json"] != inc_tags_json
+                        or existing["collection_ids_json"] != inc_cols_json
+                    ):
+                        return "conflict_stale"
                     return "skipped"
 
-        tags = n.get("tags") if isinstance(n.get("tags"), list) else []
-        col_ids = n.get("collectionIds") if isinstance(n.get("collectionIds"), list) else []
         next_version = max(inc_version, (int(existing["version"] or 1) if existing else 0))
         if existing and not force and next_version <= int(existing["version"] or 1):
             next_version = int(existing["version"] or 1) + 1
@@ -717,67 +812,172 @@ class DeepReadDB:
         return "updated" if existing else "added"
 
     # ---------------- Public Transactional Operations ----------------
-    def apply_sync_ops(self, ops: list[dict[str, Any]]) -> dict[str, Any]:
-        """Apply an ordered Outbox batch inside a single atomic SQLite transaction."""
+    def apply_sync_ops(
+        self, ops: list[dict[str, Any]], client_generation: int | None = None
+    ) -> dict[str, Any]:
+        """Apply an ordered Outbox batch inside a single atomic SQLite transaction
+        with persistent opId idempotency, payload-hash conflict detection, and db_generation guards.
+        """
         applied_ids: list[str] = []
+        duplicate_ids: list[str] = []
+        rejected: list[dict[str, Any]] = []
+        conflicts: list[dict[str, Any]] = []
         mutated_primary = False
+
         with self._lock:
             conn = self._connect()
             try:
                 conn.execute("BEGIN IMMEDIATE")
-                for op in ops:
-                    op_id = str(op.get("opId", ""))
-                    entity = str(op.get("entity", ""))
-                    action = str(op.get("action", ""))
-                    payload = op.get("payload") or {}
-                    ts = str(op.get("timestamp") or now_iso())
+                current_gen = self._get_generation_conn(conn)
 
+                for op in ops:
+                    if not isinstance(op, dict):
+                        continue
+                    op_id = str(op.get("opId", "")).strip()
+                    entity = str(op.get("entity", "")).strip()
+                    action = str(op.get("action", "")).strip()
+                    target_id = str(op.get("id", "")).strip()
+                    payload = op.get("payload") if isinstance(op.get("payload"), dict) else {}
+                    ts = str(op.get("timestamp") or now_iso())
+                    op_hash = compute_op_hash(op)
+
+                    # 1. Persistent idempotency check (must run BEFORE generation check so replayed
+                    #    already-processed ops are always recognized as idempotent duplicates or opId conflicts)
+                    if op_id:
+                        prev = conn.execute(
+                            "SELECT payload_hash, db_generation, status FROM processed_ops WHERE op_id = ?",
+                            (op_id,),
+                        ).fetchone()
+                        if prev:
+                            if prev["payload_hash"] != op_hash:
+                                raise SyncConflictError(
+                                    "op_id_conflict",
+                                    f"Operation ID '{op_id}' was already processed with different content",
+                                    {
+                                        "opId": op_id,
+                                        "dbGeneration": current_gen,
+                                        "expectedHash": prev["payload_hash"],
+                                        "receivedHash": op_hash,
+                                    },
+                                )
+                            applied_ids.append(op_id)
+                            duplicate_ids.append(op_id)
+                            continue
+
+                    # 2. Database generation check (reject stale-generation ops after Replace restore)
+                    raw_gen = op.get("dbGeneration") if op.get("dbGeneration") is not None else client_generation
+                    op_gen: int | None = None
+                    if raw_gen is not None:
+                        try:
+                            op_gen = int(raw_gen)
+                        except (TypeError, ValueError):
+                            op_gen = -1
+
+                    if (op_gen is not None and op_gen != current_gen) or (op_gen is None and current_gen > 1):
+                        rejected.append(
+                            {
+                                "opId": op_id,
+                                "code": "stale_generation",
+                                "expectedGeneration": current_gen,
+                                "receivedGeneration": op_gen,
+                                "entity": entity,
+                                "action": action,
+                                "id": target_id,
+                                "op": op,
+                            }
+                        )
+                        continue
+
+                    # 3. Execute mutation inside the same transaction
+                    op_status = "applied"
                     if entity == "note" and action == "upsert":
-                        self._upsert_note_conn(conn, payload)
-                        mutated_primary = True
+                        res = self._upsert_note_conn(conn, payload)
+                        if res == "conflict_stale":
+                            op_status = "conflict_stale"
+                            conflicts.append(
+                                {
+                                    "opId": op_id,
+                                    "code": "version_conflict",
+                                    "entity": "note",
+                                    "id": str(payload.get("id") or target_id),
+                                    "message": "Concurrent edit conflict: server holds a newer version of this note.",
+                                    "op": op,
+                                }
+                            )
+                        elif res in ("added", "updated"):
+                            mutated_primary = True
                     elif entity == "note" and action == "createFromDraft":
                         note_payload = payload.get("note") or {}
                         draft_key = str(payload.get("draftKey") or "")
-                        self._upsert_note_conn(conn, note_payload)
+                        res = self._upsert_note_conn(conn, note_payload)
                         if draft_key:
                             self._tombstone_draft_conn(conn, draft_key, deleted_at=ts)
-                        mutated_primary = True
+                        if res in ("added", "updated"):
+                            mutated_primary = True
                     elif entity == "note" and action == "delete":
-                        self._tombstone_note_conn(conn, str(op.get("id") or payload.get("id") or ""), deleted_at=ts)
-                        mutated_primary = True
+                        nid = str(target_id or payload.get("id") or "")
+                        if self._tombstone_note_conn(conn, nid, deleted_at=ts):
+                            mutated_primary = True
                     elif entity == "collection" and action == "upsert":
-                        self._upsert_collection_conn(conn, payload)
-                        mutated_primary = True
+                        res = self._upsert_collection_conn(conn, payload)
+                        if res in ("added", "updated"):
+                            mutated_primary = True
                     elif entity == "collection" and action == "delete":
-                        self._tombstone_collection_conn(conn, str(op.get("id") or payload.get("id") or ""), deleted_at=ts)
-                        mutated_primary = True
+                        cid = str(target_id or payload.get("id") or "")
+                        if self._tombstone_collection_conn(conn, cid, deleted_at=ts):
+                            mutated_primary = True
                     elif entity == "draft" and action == "upsert":
-                        self._upsert_draft_conn(conn, str(op.get("id") or payload.get("key") or ""), payload.get("draft") or payload)
+                        dkey = str(target_id or payload.get("key") or "")
+                        self._upsert_draft_conn(conn, dkey, payload.get("draft") or payload)
                     elif entity == "draft" and action == "delete":
-                        self._tombstone_draft_conn(conn, str(op.get("id") or payload.get("key") or ""), deleted_at=ts)
+                        dkey = str(target_id or payload.get("key") or "")
+                        self._tombstone_draft_conn(conn, dkey, deleted_at=ts)
                     elif entity == "progress" and action == "upsert":
+                        ep_id = str(target_id or payload.get("episodeId") or "")
                         self._upsert_progress_conn(
                             conn,
-                            str(op.get("id") or payload.get("episodeId") or ""),
+                            ep_id,
                             float(payload.get("scrollY", 0) or 0),
                             float(payload.get("percent", 0) or 0),
                             updated_at=str(payload.get("updatedAt") or ts),
                             version=int(payload.get("version") or 1),
                         )
+
+                    # 4. Persist processed_ops record in the SAME transaction
                     if op_id:
+                        conn.execute(
+                            """
+                            INSERT INTO processed_ops (
+                                op_id, db_generation, entity, action, target_id,
+                                payload_hash, status, processed_at
+                            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                            """,
+                            (op_id, current_gen, entity, action, target_id, op_hash, op_status, now_iso()),
+                        )
                         applied_ids.append(op_id)
-                self._touch(conn)
+
+                if applied_ids:
+                    self._touch(conn)
+                    self._prune_processed_ops_conn(conn)
                 conn.execute("COMMIT")
                 state = self._get_state_conn(conn, include_tombstones=True)
             except Exception:
-                conn.execute("ROLLBACK")
+                if conn.in_transaction:
+                    conn.execute("ROLLBACK")
                 raise
             finally:
                 conn.close()
 
         if mutated_primary:
             self.maybe_auto_backup()
-        return {"applied": applied_ids, "state": state}
+        return {
+            "applied": applied_ids,
+            "duplicates": duplicate_ids,
+            "rejected": rejected,
+            "conflicts": conflicts,
+            "dbGeneration": state["dbGeneration"],
+            "state": state,
+        }
 
     def upsert_note(self, note: dict[str, Any]) -> dict[str, Any]:
         with self._lock:
@@ -918,6 +1118,8 @@ class DeepReadDB:
         *,
         restore_deleted: bool = False,
         create_safety_snapshot: bool = True,
+        enforce_generation: bool = False,
+        client_generation: int | None = None,
     ) -> dict[str, Any]:
         unpacked = self.validate_and_unpack_backup(payload)
         incoming_notes = unpacked["notes"]
@@ -929,7 +1131,7 @@ class DeepReadDB:
         if create_safety_snapshot and mode == "replace":
             self.write_backup(prefix="pre-replace")
 
-        counts = {
+        counts: dict[str, Any] = {
             "mode": mode,
             "notesAdded": 0,
             "notesUpdated": 0,
@@ -938,17 +1140,39 @@ class DeepReadDB:
             "draftsAdded": 0,
             "draftsUpdated": 0,
             "progressUpdated": 0,
+            "dbGeneration": 1,
         }
 
         with self._lock:
             conn = self._connect()
             try:
                 conn.execute("BEGIN IMMEDIATE")
+                current_gen = self._get_generation_conn(conn)
+
+                if enforce_generation:
+                    parsed_gen: int | None = None
+                    if client_generation is not None:
+                        try:
+                            parsed_gen = int(client_generation)
+                        except (TypeError, ValueError):
+                            parsed_gen = -1
+                    if current_gen > 1 and (parsed_gen is None or parsed_gen < current_gen):
+                        raise SyncConflictError(
+                            "stale_generation",
+                            "Automatic migration rejected: browser cache belongs to an older database generation after a full Replace restore.",
+                            {
+                                "expectedGeneration": current_gen,
+                                "receivedGeneration": parsed_gen,
+                                "dbGeneration": current_gen,
+                            },
+                        )
+
                 if mode == "replace":
                     conn.execute("DELETE FROM notes")
                     conn.execute("DELETE FROM collections")
                     conn.execute("DELETE FROM drafts")
                     conn.execute("DELETE FROM progress")
+                    # Intentionally keep processed_ops intact so historical opId replays remain idempotent
 
                     for col in incoming_cols:
                         res = self._upsert_collection_conn(conn, col, allow_resurrect=True, force=True)
@@ -985,6 +1209,8 @@ class DeepReadDB:
                     for t in incoming_tombstones["drafts"]:
                         if t.get("key"):
                             self._tombstone_draft_conn(conn, str(t["key"]), deleted_at=t.get("deletedAt"))
+
+                    counts["dbGeneration"] = self._bump_generation_conn(conn)
                 else:
                     # Apply incoming tombstones first (unless user explicitly requested restoring deleted items)
                     if not restore_deleted:
@@ -1032,11 +1258,13 @@ class DeepReadDB:
                             )
                             if res in ("added", "updated"):
                                 counts["progressUpdated"] += 1
+                    counts["dbGeneration"] = current_gen
 
                 self._touch(conn)
                 conn.execute("COMMIT")
             except Exception:
-                conn.execute("ROLLBACK")
+                if conn.in_transaction:
+                    conn.execute("ROLLBACK")
                 raise
             finally:
                 conn.close()
@@ -1062,6 +1290,7 @@ class DeepReadDB:
             {
                 "app": "Podcast DeepRead",
                 "schemaVersion": SCHEMA_VERSION,
+                "dbGeneration": state["dbGeneration"],
                 "exportedAt": now_iso(),
                 "stats": {
                     "notes": len(data_obj["notes"]),
@@ -1250,8 +1479,23 @@ def make_handler(db: DeepReadDB):
                     ops = body.get("ops")
                     if not isinstance(ops, list):
                         raise ValueError("Missing ops array")
-                    res = db.apply_sync_ops(ops)
-                    self._send_json({"ok": True, "applied": res["applied"], "state": res["state"], "health": db.health()})
+                    client_gen = body.get("clientGeneration")
+                    res = db.apply_sync_ops(ops, client_generation=client_gen)
+                    status = 409 if res["rejected"] else 200
+                    self._send_json(
+                        {
+                            "ok": not bool(res["rejected"]),
+                            "code": "stale_generation" if res["rejected"] else "ok",
+                            "applied": res["applied"],
+                            "duplicates": res["duplicates"],
+                            "rejected": res["rejected"],
+                            "conflicts": res["conflicts"],
+                            "dbGeneration": res["dbGeneration"],
+                            "state": res["state"],
+                            "health": db.health(),
+                        },
+                        status,
+                    )
                     return
                 if path == "/api/notes":
                     self._send_json({"ok": True, "note": db.upsert_note(body), "health": db.health()}, 201)
@@ -1260,8 +1504,16 @@ def make_handler(db: DeepReadDB):
                     self._send_json({"ok": True, "collection": db.upsert_collection(body), "health": db.health()}, 201)
                     return
                 if path == "/api/migrate":
-                    # Normal migration strictly respects tombstones (never resurrects deleted items)
-                    res = db.merge_or_replace(body, mode="merge", restore_deleted=False, create_safety_snapshot=False)
+                    # Normal migration strictly respects tombstones AND database generation
+                    client_gen = body.get("clientGeneration")
+                    res = db.merge_or_replace(
+                        body,
+                        mode="merge",
+                        restore_deleted=False,
+                        create_safety_snapshot=False,
+                        enforce_generation=True,
+                        client_generation=client_gen,
+                    )
                     self._send_json({"ok": True, "result": res, "state": db.get_state(), "health": db.health()})
                     return
                 if path == "/api/import":
@@ -1276,6 +1528,18 @@ def make_handler(db: DeepReadDB):
                     self._send_json({"ok": True, "backupFile": backup_path.name, "health": db.health()})
                     return
                 self.send_error(HTTPStatus.NOT_FOUND)
+            except SyncConflictError as exc:
+                self._send_json(
+                    {
+                        "ok": False,
+                        "code": exc.code,
+                        "error": str(exc),
+                        **exc.details,
+                        "state": db.get_state(),
+                        "health": db.health(),
+                    },
+                    409,
+                )
             except (ValueError, json.JSONDecodeError) as exc:
                 self._send_json({"ok": False, "error": str(exc)}, 400)
             except Exception as exc:

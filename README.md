@@ -11,14 +11,14 @@ A local-first, bilingual podcast reader and deep-reading note system for sustain
 - Timestamp-linked audio playback with RFC 7233 HTTP `Range` seeking, playback speed controls, and optional follow-along scrolling.
 - Warm Paper, Light, and Dark themes, adjustable typography, and focus mode.
 
-### Deep-Reading Notes System (V3)
-- **Durable local SQLite v2 persistence & Outbox sync**: Run `python3 server.py` (or `./start.sh`) to store all notes, highlights, bookmarks, collections, drafts, reading progress, and deletion tombstones in `user_data/deepread.db` (SQLite WAL mode) with automatic rolling JSON backups in `user_data/backups/`.
-- **Strict 4-state sync & offline recovery**: All mutations flow through a persisted local Outbox queue (`deepread-outbox-v2`) with per-entity coalescing and atomic server transactions (`POST /api/sync`). The sidebar footer clearly distinguishes `Saving…`, `Local SQLite · Saved`, `Pending sync (N)`, and `Sync failed (N) · Retry`—a write is only marked Saved after SQLite commits. Unsynced edits survive browser close/reload and recover automatically.
-- **Deletion tombstones & conflict resolution**: Soft-delete tombstones (`deleted_at` + `version`) prevent deleted notes, highlights, collections, or drafts from reappearing during stale cache migrations or multi-tab sync. Promoting a draft to a formal note executes atomically (`createFromDraft`) so the old draft never returns.
-- **Full Backup v2 with integrity verification**: Exports notes, collections, drafts, reading progress, and tombstones with a `sha256` checksum. Supports Merge restore (respecting tombstones by default, with an explicit *"Also restore items previously deleted"* option), Replace restore (with automatic `pre-replace` safety snapshots), v1 backup backward compatibility, and visible last-backup timestamps/error alerts.
-- **In-place audio playback inside Notes**: Click any timestamp in the Notes workspace to audition the original audio directly without leaving Notes—preserving search queries, filters, expanded context, and scroll position.
-- **Bidirectional navigation**: Click `Source ↗` on a note to jump straight to the exact transcript paragraph, then click `← Back to …` in the top banner to restore your exact Notes search, filters, and scroll position.
-- **Low-friction capture**: Select any English or Chinese passage for `Highlight` / `Note` / `Save`, or press `N` while reading to open the inline composer below the current paragraph. Drafts auto-save to SQLite and restore across reloads.
+### Deep-Reading Notes System (V3.1)
+- **Durable local SQLite v3 persistence & Outbox sync**: Run `python3 server.py` (or `./start.sh`) to store all notes, highlights, bookmarks, collections, drafts, reading progress, deletion tombstones, database generation (`db_generation`), and processed operation logs (`processed_ops`) in `user_data/deepread.db` (SQLite WAL mode) with automatic rolling JSON backups in `user_data/backups/`.
+- **Strict 4-state sync, persistent idempotency & offline recovery**: All mutations flow through a persisted Outbox queue (`deepread-outbox-v2`) with atomic server transactions (`POST /api/sync`). Every committed `opId` + semantic payload SHA-256 hash is persisted in `processed_ops` inside the same transaction—replaying a historical delete after backup restore or server restart is safely confirmed as an idempotent duplicate, while reusing an `opId` with different content is rejected with HTTP `409`.
+- **Database generation guards & conflict rescue**: Full **Replace** restore atomically bumps `db_generation`. Stale browser caches or older-generation outbox operations are rejected (`409 stale_generation`) instead of resurrecting removed notes, while unsynced edits and concurrent edit conflicts are preserved in a recoverable conflicts list (`Review & Recover`) so nothing is lost silently.
+- **Multi-tab coordination**: Uses the **Web Locks API** (`navigator.locks`) to serialize outbox flushes across sibling tabs, re-reads fresh `localStorage` outbox state before writing, and broadcasts live state/generation updates via `BroadcastChannel` + `storage` events.
+- **Full Backup v3 with integrity verification**: Exports notes, collections, drafts, reading progress, tombstones, and `dbGeneration` with a JS/Python-consistent `sha256` checksum. Supports Merge restore (with optional *"Also restore items previously deleted"*), Replace restore (with automatic `pre-replace` safety snapshots), and v1/v2 backup backward compatibility.
+- **In-place audio playback & bidirectional navigation**: Audition timestamps directly inside Notes, or click `Source ↗` to jump to the exact transcript paragraph and return via `← Back to …` with search and scroll position intact.
+- **Low-friction capture**: Select any English or Chinese passage for `Highlight` / `Note` / `Save`, or press `N` while reading to open the inline composer below the current paragraph. Drafts auto-save to SQLite and promote atomically (`createFromDraft`).
 
 ## Quick start (Recommended — Local SQLite & Range Audio)
 
@@ -29,7 +29,7 @@ python3 server.py
 # Or: ./start.sh
 ```
 
-This starts the local server at `http://127.0.0.1:8765/`, opens it in your browser, stores notes in `user_data/deepread.db`, writes rolling JSON backups to `user_data/backups/`, and streams local audio with full HTTP `Range` seeking. Existing V2 SQLite databases (`schema_version = 1`) are upgraded online to Schema v2 without losing any data.
+This starts the local server at `http://127.0.0.1:8765/`, opens it in your browser, stores notes in `user_data/deepread.db`, writes rolling JSON backups to `user_data/backups/`, and streams local audio with full HTTP `Range` seeking. Existing V1/V2 SQLite databases are upgraded online to Schema v3 without losing any data.
 
 You can also open `index.html` directly via `file://` without starting the server (notes fall back to browser `localStorage`).
 

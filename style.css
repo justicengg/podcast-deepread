@@ -2679,3 +2679,68 @@ nav#episodes button.tree-child .quiet-count {
   padding-top: 6px;
   border-top: 1px dashed var(--rule);
 }
+
+/* ---------------- V3.1 Conflict Rescue Banner & List ---------------- */
+.conflict-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 16px;
+  background: rgba(180, 125, 38, 0.1);
+  border-bottom: 1px solid rgba(180, 125, 38, 0.25);
+  color: var(--ink);
+  font-size: 12.5px;
+}
+
+.conflict-banner[hidden] {
+  display: none;
+}
+
+.conflicts-block {
+  border-color: rgba(180, 125, 38, 0.35);
+}
+
+.conflicts-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 180px;
+  overflow-y: auto;
+}
+
+.conflict-item {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 7px;
+  border: 1px solid var(--rule);
+  background: var(--elevated);
+  font-size: 12px;
+}
+
+.conflict-item-body {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.conflict-item-preview {
+  color: var(--ink);
+  font-weight: 500;
+  margin-bottom: 2px;
+  word-break: break-word;
+}
+
+.conflict-item-meta {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.conflict-item-actions {
+  display: flex;
+  gap: 6px;
+  flex-shrink: 0;
+}
+

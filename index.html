@@ -154,6 +154,11 @@
       </button>
     </div>
 
+    <div id="conflictBanner" class="conflict-banner" hidden role="alert">
+      <span id="conflictBannerText"></span>
+      <button id="reviewConflictsBtn" class="quiet-btn" type="button">Review &amp; Recover</button>
+    </div>
+
     <section id="libraryView">
       <article>
         <section class="intro">
@@ -407,6 +412,11 @@
           <input type="file" id="restoreFileInput" accept=".json,application/json" hidden>
           <button type="button" id="chooseRestoreFileBtn" class="quiet-btn">Choose JSON file…</button>
           <p id="restoreStatus" class="modal-hint"></p>
+        </div>
+        <div id="conflictsBlock" class="backup-block conflicts-block" hidden>
+          <div class="backup-block-title">Preserved edits &amp; sync conflicts</div>
+          <p class="modal-hint">Edits from an older database generation or concurrent tab conflicts are kept here so nothing is lost silently.</p>
+          <div id="conflictsList" class="conflicts-list"></div>
         </div>
       </div>
     </div>

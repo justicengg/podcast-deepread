@@ -206,6 +206,23 @@
       btn.title =
         'Running without server.py — notes saved in browser localStorage. Run python3 server.py for local SQLite storage.';
     }
+    const banner = $('conflictBanner');
+    const bannerText = $('conflictBannerText');
+    if (banner && bannerText) {
+      const cCount = Number(info.conflictCount) || 0;
+      banner.hidden = cCount === 0;
+      if (cCount > 0) {
+        bannerText.textContent =
+          cCount +
+          (cCount === 1
+            ? ' preserved edit needs review after a restore or concurrent sync conflict.'
+            : ' preserved edits need review after a restore or concurrent sync conflict.');
+      }
+    }
+  }
+
+  if ($('reviewConflictsBtn')) {
+    $('reviewConflictsBtn').onclick = () => $('openBackupBtn').click();
   }
 
   store.subscribeStatus((info) => {
@@ -2168,6 +2185,39 @@
     if (hasPending) {
       $('retrySyncBtn').textContent =
         'Retry Sync' + (info.pendingCount ? ' (' + info.pendingCount + ')' : '');
+    }
+
+    const conflictsBlock = $('conflictsBlock');
+    const conflictsList = $('conflictsList');
+    if (conflictsBlock && conflictsList) {
+      const items = store.getConflicts();
+      conflictsBlock.hidden = items.length === 0;
+      conflictsList.innerHTML = '';
+      items.forEach((item) => {
+        const row = el('div', 'conflict-item');
+        const body = el('div', 'conflict-item-body');
+        body.append(
+          el('div', 'conflict-item-preview', item.preview || item.targetId || item.entity),
+          el('div', 'conflict-item-meta', item.message || item.reason)
+        );
+        const actions = el('div', 'conflict-item-actions');
+        const recoverBtn = el('button', 'primary-btn', 'Recover');
+        recoverBtn.type = 'button';
+        recoverBtn.onclick = () => {
+          store.recoverConflict(item.id);
+          refreshBackupSummary();
+          showToast('Edit recovered into current generation');
+        };
+        const dismissBtn = el('button', 'quiet-btn', 'Dismiss');
+        dismissBtn.type = 'button';
+        dismissBtn.onclick = () => {
+          store.dismissConflict(item.id);
+          refreshBackupSummary();
+        };
+        actions.append(recoverBtn, dismissBtn);
+        row.append(body, actions);
+        conflictsList.append(row);
+      });
     }
   }
 

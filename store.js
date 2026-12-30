@@ -1,9 +1,12 @@
-/* Local-first V3 store: persistent Outbox sync queue, tombstones, versioned conflict resolution,
- * multi-tab sync, full Backup v2 (notes, collections, drafts, progress, tombstones), and SQLite sync. */
+/* Local-first V3.1 store: persistent Outbox sync queue, db_generation tracking,
+ * persistent opId idempotency, Web Locks + BroadcastChannel multi-tab coordination,
+ * conflict rescue queue, tombstones, and full Backup v3. */
 (function () {
   const STORAGE_KEY = 'deepread-notes-v1';
   const OUTBOX_KEY = 'deepread-outbox-v2';
-  const SCHEMA_VERSION = 2;
+  const CONFLICTS_KEY = 'deepread-conflicts-v1';
+  const CHANNEL_NAME = 'deepread-sync-v3';
+  const SCHEMA_VERSION = 3;
   const textEncoder = new TextEncoder();
 
   function nowIso() {
@@ -151,6 +154,7 @@
       : {};
     return {
       schemaVersion: SCHEMA_VERSION,
+      dbGeneration: Math.max(1, Number(parsed && parsed.dbGeneration) || 1),
       updatedAt: (parsed && parsed.updatedAt) || nowIso(),
       notes: Array.isArray(parsed && parsed.notes) ? parsed.notes.map(normalizeNote) : [],
       collections: Array.isArray(parsed && parsed.collections)
@@ -378,17 +382,50 @@
     }
   }
 
+  function readConflicts() {
+    try {
+      const raw = localStorage.getItem(CONFLICTS_KEY);
+      if (!raw) return [];
+      const arr = JSON.parse(raw);
+      return Array.isArray(arr) ? arr : [];
+    } catch {
+      return [];
+    }
+  }
+
+  function writeConflicts(list) {
+    try {
+      localStorage.setItem(CONFLICTS_KEY, JSON.stringify(list));
+    } catch (err) {
+      console.error('Failed to persist conflicts:', err);
+    }
+  }
+
+  // Cross-tab lock using Web Locks API when available, with in-process Promise mutex fallback
+  const localLockChains = Object.create(null);
+  function withStorageLock(lockName, fn) {
+    if (typeof navigator !== 'undefined' && navigator.locks && typeof navigator.locks.request === 'function') {
+      return navigator.locks.request(lockName, { mode: 'exclusive' }, () => Promise.resolve().then(fn));
+    }
+    const prev = localLockChains[lockName] || Promise.resolve();
+    const next = prev.then(() => fn(), () => fn());
+    localLockChains[lockName] = next.then(() => {}, () => {});
+    return next;
+  }
+
   function createStore(episodes) {
+    const tabId = uid('tab');
     const existingLocal = readLocalRaw();
     const hadExistingLocal = Boolean(existingLocal);
     let state = existingLocal || seedForDemo(episodes || []);
+    if (!state.dbGeneration) state.dbGeneration = 1;
     if (!existingLocal) {
       saveLocalMirror(state);
     }
 
     let outbox = readOutbox();
+    let conflicts = readConflicts();
     let backendMode = 'localStorage'; // 'localStorage' | 'sqlite'
-    let syncStatus = 'saved'; // 'saving' | 'saved' | 'queued' | 'error'
     let syncError = '';
     let dbInfo = null;
     let isFlushing = false;
@@ -396,6 +433,23 @@
 
     const listeners = new Set();
     const statusListeners = new Set();
+
+    let channel = null;
+    if (typeof BroadcastChannel !== 'undefined') {
+      try {
+        channel = new BroadcastChannel(CHANNEL_NAME);
+        if (typeof channel.unref === 'function') channel.unref();
+      } catch {
+        channel = null;
+      }
+    }
+
+    function broadcast(type, extra) {
+      if (!channel) return;
+      try {
+        channel.postMessage(Object.assign({ type, tabId, dbGeneration: state.dbGeneration || 1 }, extra || {}));
+      } catch {}
+    }
 
     function notify() {
       listeners.forEach((fn) => {
@@ -423,6 +477,9 @@
         syncStatus: deriveStatus(),
         syncError,
         pendingCount: outbox.length,
+        dbGeneration: state.dbGeneration || (dbInfo && dbInfo.dbGeneration) || 1,
+        conflictCount: conflicts.length,
+        conflicts: conflicts.slice(),
         dbPath: dbInfo ? dbInfo.dbPath : '',
         backupsDir: dbInfo ? dbInfo.backupsDir : '',
         lastBackupAt: dbInfo ? dbInfo.lastBackupAt : '',
@@ -444,6 +501,143 @@
     function commitLocal() {
       saveLocalMirror(state);
       notify();
+      broadcast('state-updated');
+    }
+
+    function addConflictRecord(entry) {
+      conflicts = readConflicts();
+      const dedupeKey = entry.opId || (entry.reason + ':' + entry.entity + ':' + entry.targetId);
+      const exists = conflicts.some((c) => {
+        const k = c.opId || (c.reason + ':' + c.entity + ':' + c.targetId);
+        return k === dedupeKey;
+      });
+      if (!exists) {
+        conflicts.unshift(
+          Object.assign(
+            {
+              id: uid('conf'),
+              createdAt: nowIso()
+            },
+            entry
+          )
+        );
+        writeConflicts(conflicts);
+        broadcast('conflicts-updated');
+      }
+    }
+
+    function summarizeConflictOp(op, reason, message) {
+      const payload = op.payload || {};
+      let preview = '';
+      if (op.entity === 'note') {
+        const n = op.action === 'createFromDraft' ? payload.note || {} : payload;
+        preview = n.content || n.selectedText || n.episodeName || op.id;
+      } else if (op.entity === 'collection') {
+        preview = payload.name || op.id;
+      } else if (op.entity === 'draft') {
+        const d = payload.draft || payload;
+        preview = d.content || op.id;
+      }
+      return {
+        opId: op.opId || '',
+        reason,
+        message: message || 'Unsynced edit from an older database generation was preserved for review.',
+        entity: op.entity || 'note',
+        action: op.action || 'upsert',
+        targetId: op.id || '',
+        preview: String(preview || '').slice(0, 140),
+        op
+      };
+    }
+
+    function getConflicts() {
+      conflicts = readConflicts();
+      return conflicts.slice();
+    }
+
+    function dismissConflict(conflictId) {
+      conflicts = readConflicts().filter((c) => c.id !== conflictId);
+      writeConflicts(conflicts);
+      broadcast('conflicts-updated');
+      notifyStatus();
+      return true;
+    }
+
+    function recoverConflict(conflictId) {
+      conflicts = readConflicts();
+      const item = conflicts.find((c) => c.id === conflictId);
+      if (!item) return false;
+      const op = item.op || {};
+      const payload = op.payload || {};
+
+      if (item.entity === 'note') {
+        const rawNote = op.action === 'createFromDraft' ? payload.note || {} : payload;
+        const noteId = rawNote.id || item.targetId;
+        const existing = state.notes.find((n) => n.id === noteId);
+        if (existing) {
+          existing.content = rawNote.content !== undefined ? rawNote.content : existing.content;
+          if (Array.isArray(rawNote.tags)) existing.tags = parseTags(rawNote.tags);
+          if (Array.isArray(rawNote.collectionIds)) existing.collectionIds = rawNote.collectionIds.slice();
+          existing.updatedAt = nowIso();
+          existing.version = (Number(existing.version) || 1) + 1;
+          commitLocal();
+          enqueueOp('note', 'upsert', existing.id, Object.assign({}, existing));
+        } else {
+          // Re-create under current generation with a fresh id if original id was tombstoned,
+          // or same id if it doesn't collide with tombstones
+          const isTombstoned = (state.tombstones.notes || []).some((t) => t.id === noteId);
+          const restored = normalizeNote(
+            Object.assign({}, rawNote, {
+              id: isTombstoned ? uid('n') : noteId || uid('n'),
+              updatedAt: nowIso(),
+              version: (Number(rawNote.version) || 1) + 1
+            })
+          );
+          state.notes.unshift(restored);
+          commitLocal();
+          enqueueOp('note', 'upsert', restored.id, Object.assign({}, restored));
+        }
+      } else if (item.entity === 'collection') {
+        const existing = state.collections.find((c) => c.id === (payload.id || item.targetId));
+        if (existing) {
+          existing.name = payload.name || existing.name;
+          existing.description = payload.description !== undefined ? payload.description : existing.description;
+          existing.updatedAt = nowIso();
+          existing.version = (Number(existing.version) || 1) + 1;
+          commitLocal();
+          enqueueOp('collection', 'upsert', existing.id, Object.assign({}, existing));
+        } else if (payload.name) {
+          const isTombstoned = (state.tombstones.collections || []).some((t) => t.id === payload.id);
+          const restoredCol = normalizeCollection(
+            Object.assign({}, payload, {
+              id: isTombstoned ? uid('c') : payload.id || uid('c'),
+              updatedAt: nowIso(),
+              version: (Number(payload.version) || 1) + 1
+            })
+          );
+          state.collections.push(restoredCol);
+          commitLocal();
+          enqueueOp('collection', 'upsert', restoredCol.id, Object.assign({}, restoredCol));
+        }
+      } else if (item.entity === 'draft') {
+        const dkey = payload.key || item.targetId;
+        const draftObj = payload.draft || payload;
+        if (dkey && draftObj) {
+          const nextDraft = Object.assign({}, draftObj, {
+            updatedAt: nowIso(),
+            version: (Number(draftObj.version) || 1) + 1
+          });
+          state.drafts[dkey] = nextDraft;
+          commitLocal();
+          enqueueOp('draft', 'upsert', dkey, { key: dkey, draft: nextDraft });
+        }
+      }
+
+      conflicts = readConflicts().filter((c) => c.id !== conflictId);
+      writeConflicts(conflicts);
+      broadcast('conflicts-updated');
+      notifyStatus();
+      return true;
     }
 
     async function apiRequest(url, options) {
@@ -456,15 +650,19 @@
         data = {};
       }
       if (!res.ok || data.ok === false) {
-        throw new Error(data.error || 'HTTP ' + res.status);
+        const err = new Error(data.error || 'HTTP ' + res.status);
+        err.status = res.status;
+        err.data = data;
+        throw err;
       }
       return data;
     }
 
-    // Coalesce repeated ops on the same (entity, id) so stale edits never overwrite newer ones
+    // Coalesce repeated ops on the same (entity, id) while ALWAYS merging against fresh localStorage outbox
     function enqueueOp(entity, action, id, payload) {
       const op = {
         opId: uid('op'),
+        dbGeneration: state.dbGeneration || 1,
         entity,
         action,
         id: String(id || ''),
@@ -472,23 +670,23 @@
         timestamp: nowIso()
       };
 
-      // Deduplicate/coalesce against pending ops for the exact same entity+id
+      let fresh = readOutbox();
       if (op.id && action !== 'createFromDraft') {
-        outbox = outbox.filter((existing) => {
+        fresh = fresh.filter((existing) => {
           if (existing.entity !== entity || existing.id !== op.id) return true;
-          // Don't drop a createFromDraft op if a later note update arrives; let createFromDraft run first
           if (existing.action === 'createFromDraft') return true;
           return false;
         });
       } else if (action === 'createFromDraft' && payload && payload.draftKey) {
-        // Drop any pending draft upserts for the promoted draftKey so the old draft is never re-created
-        outbox = outbox.filter(
+        fresh = fresh.filter(
           (existing) => !(existing.entity === 'draft' && existing.id === payload.draftKey)
         );
       }
 
-      outbox.push(op);
+      fresh.push(op);
+      outbox = fresh;
       writeOutbox(outbox);
+      broadcast('outbox-updated');
       syncError = '';
       notifyStatus();
 
@@ -506,55 +704,144 @@
     }
 
     async function flushOutbox() {
-      if (backendMode !== 'sqlite' || isFlushing || outbox.length === 0) {
+      if (backendMode !== 'sqlite') {
+        outbox = readOutbox();
         notifyStatus();
         return outbox.length === 0;
       }
-
-      isFlushing = true;
-      flushScheduled = false;
-      syncError = '';
-      notifyStatus();
-
-      // Take an immutable snapshot of current pending ops
-      const batch = outbox.slice();
-      const batchIds = new Set(batch.map((o) => o.opId));
-
-      try {
-        const res = await apiRequest('/api/sync', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ ops: batch })
-        });
-        if (res.health) dbInfo = res.health;
-
-        // Remove ONLY the ops confirmed committed by SQLite
-        const appliedSet = new Set(Array.isArray(res.applied) ? res.applied : Array.from(batchIds));
-        outbox = outbox.filter((o) => !appliedSet.has(o.opId));
-        writeOutbox(outbox);
-
-        // Only replace local state with authoritative server state if no new ops arrived mid-flight
-        if (outbox.length === 0 && res.state) {
-          state = normalizeStateObject(res.state);
-          saveLocalMirror(state);
-          notify();
-        }
-        syncError = '';
-        isFlushing = false;
-        notifyStatus();
-
-        if (flushScheduled || outbox.length > 0) {
-          flushScheduled = false;
-          return flushOutbox();
-        }
-        return true;
-      } catch (err) {
-        isFlushing = false;
-        syncError = err.message || 'Local server unreachable';
-        console.error('Outbox sync failed:', err);
-        notifyStatus();
+      if (isFlushing) {
+        flushScheduled = true;
         return false;
       }
+
+      return withStorageLock('deepread-sync-flush', async () => {
+        while (true) {
+          outbox = readOutbox();
+          if (outbox.length === 0) {
+            isFlushing = false;
+            flushScheduled = false;
+            notifyStatus();
+            return true;
+          }
+
+          isFlushing = true;
+          flushScheduled = false;
+          syncError = '';
+          notifyStatus();
+
+          const batch = outbox.slice();
+          const batchIds = new Set(batch.map((o) => o.opId));
+
+          try {
+            const res = await apiRequest('/api/sync', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                ops: batch,
+                clientGeneration: state.dbGeneration || 1
+              })
+            });
+            if (res.health) dbInfo = res.health;
+
+            // Record any concurrent version conflicts without silently losing edits
+            if (Array.isArray(res.conflicts) && res.conflicts.length > 0) {
+              res.conflicts.forEach((c) => {
+                if (c.op) {
+                  addConflictRecord(summarizeConflictOp(c.op, c.code || 'version_conflict', c.message));
+                }
+              });
+            }
+
+            // Re-read fresh localStorage outbox so sibling-tab ops added mid-flight are NEVER lost!
+            const appliedSet = new Set(Array.isArray(res.applied) ? res.applied : Array.from(batchIds));
+            const latestOutbox = readOutbox();
+            outbox = latestOutbox.filter((o) => !appliedSet.has(o.opId));
+            writeOutbox(outbox);
+            broadcast('outbox-updated');
+
+            if (outbox.length === 0 && res.state) {
+              state = normalizeStateObject(res.state);
+              saveLocalMirror(state);
+              notify();
+              broadcast('state-updated');
+            }
+            syncError = '';
+            isFlushing = false;
+            notifyStatus();
+
+            if (!flushScheduled && outbox.length === 0) {
+              return true;
+            }
+            // Loop cleanly inside the same lock if new ops arrived mid-flight
+            continue;
+          } catch (err) {
+            isFlushing = false;
+            const errData = err && err.data ? err.data : null;
+
+          // Handle 409 stale_generation: rescue user edits into conflicts[] & adopt authoritative new generation
+          if (err && err.status === 409 && errData && errData.code === 'stale_generation') {
+            if (errData.health) dbInfo = errData.health;
+            const appliedSet = new Set(Array.isArray(errData.applied) ? errData.applied : []);
+            const rejectedList = Array.isArray(errData.rejected) ? errData.rejected : [];
+            const rejectedIds = new Set();
+
+            rejectedList.forEach((rej) => {
+              if (rej.opId) rejectedIds.add(rej.opId);
+              const op = rej.op;
+              if (op && op.entity !== 'progress' && op.action !== 'delete') {
+                addConflictRecord(
+                  summarizeConflictOp(
+                    op,
+                    'stale_generation',
+                    'A full Replace restore occurred (generation ' +
+                      errData.dbGeneration +
+                      '). Your unsynced edit was preserved here so you can recover or dismiss it.'
+                  )
+                );
+              }
+            });
+
+            const latestOutbox = readOutbox();
+            outbox = latestOutbox.filter((o) => !appliedSet.has(o.opId) && !rejectedIds.has(o.opId));
+            writeOutbox(outbox);
+            broadcast('outbox-updated');
+
+            if (errData.state) {
+              state = normalizeStateObject(errData.state);
+              saveLocalMirror(state);
+              notify();
+              broadcast('generation-changed');
+            }
+            syncError = '';
+            notifyStatus();
+            return true;
+          }
+
+          // Handle 409 op_id_conflict: quarantine conflicting op so outbox is not deadlocked
+          if (err && err.status === 409 && errData && errData.code === 'op_id_conflict') {
+            const badOpId = errData.opId;
+            const latestOutbox = readOutbox();
+            const badOp = latestOutbox.find((o) => o.opId === badOpId);
+            if (badOp) {
+              addConflictRecord(
+                summarizeConflictOp(badOp, 'op_id_conflict', errData.error || 'Operation ID conflict')
+              );
+            }
+            outbox = latestOutbox.filter((o) => o.opId !== badOpId);
+            writeOutbox(outbox);
+            broadcast('outbox-updated');
+            syncError = errData.error || 'Operation ID conflict';
+            notifyStatus();
+            return false;
+          }
+
+          syncError = err.message || 'Local server unreachable';
+          console.error('Outbox sync failed:', err);
+          notifyStatus();
+          return false;
+          }
+        }
+      });
     }
 
     async function initRemote() {
@@ -571,15 +858,18 @@
         backendMode = 'sqlite';
         dbInfo = health;
 
-        // 1. First flush any persisted unsynced Outbox operations from before reload/crash!
+        // 1. First flush any persisted unsynced Outbox operations from before reload/crash
+        outbox = readOutbox();
         if (outbox.length > 0) {
           await flushOutbox();
         }
 
         // 2. Fetch authoritative SQLite state
         const remote = normalizeStateObject(await apiRequest('/api/state', { method: 'GET' }));
+        const localGen = state.dbGeneration || 1;
+        const remoteGen = remote.dbGeneration || 1;
 
-        // 3. Lossless tombstone-respecting migration for pre-existing localStorage records
+        // 3. Generation-guarded migration for pre-existing localStorage records
         const hasLocalData =
           state.notes.length > 0 ||
           state.collections.length > 0 ||
@@ -587,26 +877,60 @@
         const remoteEmpty =
           remote.notes.length === 0 &&
           remote.collections.length === 0 &&
-          (remote.tombstones.notes.length === 0 && remote.tombstones.collections.length === 0);
+          remote.tombstones.notes.length === 0 &&
+          remote.tombstones.collections.length === 0;
 
         let migrated = null;
-        if (hasLocalData && (hadExistingLocal || remoteEmpty)) {
-          const res = await apiRequest('/api/migrate', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              notes: state.notes,
-              collections: state.collections,
-              drafts: state.drafts,
-              progress: state.progress,
-              tombstones: state.tombstones
-            })
+        if (remoteGen > localGen) {
+          // A Replace restore happened while this browser cache was on an older generation:
+          // NEVER auto-migrate old notes back into SQLite; preserve any local-only notes as conflicts
+          const remoteIds = new Set(remote.notes.map((n) => n.id));
+          state.notes.forEach((n) => {
+            if (!remoteIds.has(n.id)) {
+              addConflictRecord({
+                opId: 'stale_cache_' + n.id + '_g' + localGen,
+                reason: 'stale_generation',
+                message:
+                  'Local cache was from generation ' +
+                  localGen +
+                  ' (server is now generation ' +
+                  remoteGen +
+                  ' after Replace restore). Preserved for manual recovery.',
+                entity: 'note',
+                action: 'upsert',
+                targetId: n.id,
+                preview: String(n.content || n.selectedText || n.episodeName || n.id).slice(0, 140),
+                op: { entity: 'note', action: 'upsert', id: n.id, payload: n }
+              });
+            }
           });
-          if (res.health) dbInfo = res.health;
-          state = normalizeStateObject(res.state);
-          const r = res.result || {};
-          if (r.notesAdded || r.notesUpdated || r.collectionsAdded || r.draftsAdded || r.draftsUpdated) {
-            migrated = r;
+          state = remote;
+        } else if (hasLocalData && (hadExistingLocal || remoteEmpty)) {
+          try {
+            const res = await apiRequest('/api/migrate', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                clientGeneration: localGen,
+                notes: state.notes,
+                collections: state.collections,
+                drafts: state.drafts,
+                progress: state.progress,
+                tombstones: state.tombstones
+              })
+            });
+            if (res.health) dbInfo = res.health;
+            state = normalizeStateObject(res.state);
+            const r = res.result || {};
+            if (r.notesAdded || r.notesUpdated || r.collectionsAdded || r.draftsAdded || r.draftsUpdated) {
+              migrated = r;
+            }
+          } catch (migErr) {
+            if (migErr && migErr.status === 409 && migErr.data && migErr.data.state) {
+              state = normalizeStateObject(migErr.data.state);
+            } else {
+              throw migErr;
+            }
           }
         } else {
           state = remote;
@@ -638,16 +962,16 @@
         backendMode = 'sqlite';
         dbInfo = health;
 
-        // Flush Outbox first — guarantees every offline create/edit/delete is actually committed to SQLite!
+        outbox = readOutbox();
         if (outbox.length > 0) {
           const flushed = await flushOutbox();
           if (!flushed) return false;
         } else {
-          // Even if outbox was empty, run a clean state reconciliation
           const remote = normalizeStateObject(await apiRequest('/api/state', { method: 'GET' }));
           state = remote;
           saveLocalMirror(state);
           notify();
+          broadcast('state-updated');
         }
         syncError = '';
         notifyStatus();
@@ -659,7 +983,33 @@
       }
     }
 
-    // Multi-tab coherence: keep sibling tabs in sync via localStorage storage events
+    // Multi-tab coherence: BroadcastChannel (instant) + localStorage storage event (fallback)
+    function syncFromSiblingTab() {
+      const latest = readLocalRaw();
+      if (latest) {
+        state = latest;
+        notify();
+      }
+      outbox = readOutbox();
+      conflicts = readConflicts();
+      notifyStatus();
+    }
+
+    if (channel) {
+      channel.onmessage = (ev) => {
+        const msg = ev.data || {};
+        if (msg.tabId === tabId) return;
+        if (
+          msg.type === 'state-updated' ||
+          msg.type === 'generation-changed' ||
+          msg.type === 'outbox-updated' ||
+          msg.type === 'conflicts-updated'
+        ) {
+          syncFromSiblingTab();
+        }
+      };
+    }
+
     if (typeof window !== 'undefined' && window.addEventListener) {
       window.addEventListener('storage', (ev) => {
         if (ev.key === STORAGE_KEY && ev.newValue) {
@@ -669,6 +1019,9 @@
           } catch {}
         } else if (ev.key === OUTBOX_KEY) {
           outbox = readOutbox();
+          notifyStatus();
+        } else if (ev.key === CONFLICTS_KEY) {
+          conflicts = readConflicts();
           notifyStatus();
         }
       });
@@ -1091,26 +1444,48 @@
       const restoreDeleted = Boolean(options && options.restoreDeleted);
 
       if (backendMode === 'sqlite') {
-        const res = await apiRequest('/api/import', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            mode: mode === 'replace' ? 'replace' : 'merge',
-            restoreDeleted,
-            backup: parsed.raw
-          })
+        return withStorageLock('deepread-sync-flush', async () => {
+          const res = await apiRequest('/api/import', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              mode: mode === 'replace' ? 'replace' : 'merge',
+              restoreDeleted,
+              backup: parsed.raw
+            })
+          });
+          if (res.health) dbInfo = res.health;
+          const nextState = normalizeStateObject(res.state);
+
+          // On Replace restore, preserve any unsynced edits from the old generation in conflicts[]
+          // instead of silently dropping them, and clear old-generation ops from outbox
+          if (mode === 'replace') {
+            const pending = readOutbox();
+            pending.forEach((op) => {
+              if (op.entity !== 'progress' && op.action !== 'delete') {
+                addConflictRecord(
+                  summarizeConflictOp(
+                    op,
+                    'stale_generation',
+                    'Preserved unsynced edit from before Replace restore (generation ' +
+                      nextState.dbGeneration +
+                      ').'
+                  )
+                );
+              }
+            });
+            outbox = [];
+            writeOutbox(outbox);
+            broadcast('outbox-updated');
+          }
+
+          state = nextState;
+          saveLocalMirror(state);
+          notify();
+          notifyStatus();
+          broadcast(mode === 'replace' ? 'generation-changed' : 'state-updated');
+          return res.result;
         });
-        if (res.health) dbInfo = res.health;
-        // Clear stale outbox on replace so old offline ops don't overwrite the restored snapshot
-        if (mode === 'replace') {
-          outbox = [];
-          writeOutbox(outbox);
-        }
-        state = normalizeStateObject(res.state);
-        saveLocalMirror(state);
-        notify();
-        notifyStatus();
-        return res.result;
       }
 
       // Offline browser-only restore
@@ -1120,9 +1495,12 @@
         state.drafts = parsed.drafts;
         state.progress = parsed.progress;
         state.tombstones = parsed.tombstones;
+        state.dbGeneration = (state.dbGeneration || 1) + 1;
         commitLocal();
+        broadcast('generation-changed');
         return {
           mode: 'replace',
+          dbGeneration: state.dbGeneration,
           notesAdded: parsed.notes.length,
           notesUpdated: 0,
           collectionsAdded: parsed.collections.length,
@@ -1198,6 +1576,9 @@
       flushOutbox,
       getStorageInfo,
       subscribeStatus,
+      getConflicts,
+      recoverConflict,
+      dismissConflict,
       getState,
       subscribe,
       getNotes,
@@ -1232,6 +1613,7 @@
   window.DeepReadStore = {
     STORAGE_KEY,
     OUTBOX_KEY,
+    CONFLICTS_KEY,
     createStore,
     ensureEpisodeIds,
     makeParagraphId,
