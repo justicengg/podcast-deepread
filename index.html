@@ -13,9 +13,8 @@
       <button id="sidebarSearchBtn" class="sidebar-search" type="button" aria-label="Search">
         <span class="sidebar-search-left">
           <span data-icon="search" data-size="14"></span>
-          <span>Search…</span>
+          <span>Search</span>
         </span>
-        <kbd class="kbd-hint">⌘K</kbd>
       </button>
       <button id="focus" class="side-collapse-btn" title="Toggle sidebar" aria-label="Toggle sidebar">
         <span data-icon="focus" data-size="16"></span>
@@ -35,18 +34,11 @@
     </div>
 
     <div id="sidebarLibraryPane" class="sidebar-pane">
-      <div class="section-label-row">
-        <span class="section-label">Episodes</span>
-        <span id="collectionSummary" class="section-meta"></span>
-      </div>
       <nav id="episodes" aria-label="Episodes"></nav>
     </div>
 
     <div id="sidebarNotesPane" class="sidebar-pane" hidden>
       <div class="side-section">
-        <div class="section-label-row">
-          <span class="section-label">Views</span>
-        </div>
         <button class="side-link active" data-notes-view="all">
           <span class="side-link-left">
             <span class="nav-ico" data-icon="notes" data-size="15"></span>
@@ -94,7 +86,7 @@
   <div id="sidebarBackdrop" hidden></div>
 
   <main>
-    <header class="toolbar">
+    <header id="topbar" class="toolbar">
       <div class="toolbar-left">
         <button id="menu" class="tool-icon-btn" aria-label="Open navigation">
           <span data-icon="menu" data-size="18"></span>
@@ -114,6 +106,12 @@
         <button id="searchBtn" class="tool-icon-btn mobile-search-btn" title="Search episode (⌘K)" aria-label="Search episode">
           <span data-icon="search" data-size="15"></span>
         </button>
+        <span id="progressText" class="top-progress">0%</span>
+        <div id="topModeSwitch" class="top-mode-switch" role="tablist" aria-label="Reading mode">
+          <button data-mode="both" class="mode-link selected" type="button" role="tab">Bilingual</button>
+          <button data-mode="en" class="mode-link" type="button" role="tab">EN</button>
+          <button data-mode="zh" class="mode-link" type="button" role="tab">中文</button>
+        </div>
         <div class="settings-wrap">
           <button id="settingsBtn" class="tool-icon-btn settings-trigger" type="button" title="Reading &amp; data settings" aria-label="Reading and data settings" aria-expanded="false" aria-controls="settingsPopover">
             <span data-icon="sliders" data-size="16"></span>
@@ -123,39 +121,45 @@
             <div class="settings-group">
               <div class="settings-row">
                 <span class="settings-label">Theme</span>
-                <select id="theme" class="theme-select" aria-label="Reading theme">
-                  <option value="paper">Paper</option>
-                  <option value="white">Light</option>
-                  <option value="dark">Dark</option>
-                </select>
+                <div class="seg-track" role="radiogroup" aria-label="Reading theme">
+                  <button type="button" class="seg-opt" data-theme-opt="paper">
+                    <span class="swatch swatch-paper" aria-hidden="true"></span>
+                    <span>Paper</span>
+                  </button>
+                  <button type="button" class="seg-opt" data-theme-opt="white">
+                    <span class="swatch swatch-light" aria-hidden="true"></span>
+                    <span>Light</span>
+                  </button>
+                  <button type="button" class="seg-opt" data-theme-opt="dark">
+                    <span class="swatch swatch-dark" aria-hidden="true"></span>
+                    <span>Dark</span>
+                  </button>
+                </div>
               </div>
               <div class="settings-row">
                 <span class="settings-label">Text size</span>
-                <div class="tool-seg" aria-label="Font size">
-                  <button id="small" class="tool-btn" type="button" aria-label="Decrease font size">A−</button>
+                <div class="seg-track" aria-label="Font size">
+                  <button id="small" class="seg-opt seg-step" type="button" aria-label="Decrease font size">A−</button>
                   <span id="fontSizeVal" class="font-size-val">18</span>
-                  <button id="large" class="tool-btn" type="button" aria-label="Increase font size">A+</button>
+                  <button id="large" class="seg-opt seg-step" type="button" aria-label="Increase font size">A+</button>
                 </div>
               </div>
               <div class="settings-row" id="bilingualLayoutRow">
                 <span class="settings-label">Layout</span>
-                <select id="bilingualLayout" class="layout-select" aria-label="Bilingual layout" title="Bilingual layout">
-                  <option value="auto">Auto</option>
-                  <option value="split">Side-by-side</option>
-                  <option value="stacked">Stacked</option>
-                </select>
+                <div class="seg-track" role="radiogroup" aria-label="Bilingual layout">
+                  <button type="button" class="seg-opt" data-layout-opt="auto">Auto</button>
+                  <button type="button" class="seg-opt" data-layout-opt="split">Split</button>
+                  <button type="button" class="seg-opt" data-layout-opt="stacked">Stack</button>
+                </div>
               </div>
             </div>
             <div class="settings-divider"></div>
-            <div class="settings-group">
+            <div class="settings-group settings-data-group">
               <button id="storageStatusBtn" class="storage-status" type="button" title="Local storage status">
                 <span class="status-dot" aria-hidden="true"></span>
                 <span id="storageStatusText">Local cache</span>
               </button>
-              <button id="openBackupBtn" class="side-foot-btn" type="button">
-                <span class="nav-ico" data-icon="backup" data-size="14"></span>
-                <span>Backup &amp; restore…</span>
-              </button>
+              <button id="openBackupBtn" class="settings-action-link" type="button">Backup &amp; restore…</button>
               <div id="collectionStats" class="side-stats"></div>
             </div>
           </div>
@@ -194,26 +198,17 @@
     <section id="libraryView">
       <article>
         <section class="intro">
-          <div class="intro-meta" id="meta"></div>
+          <div class="intro-meta-row">
+            <a id="source" class="editorial-source" target="_blank" rel="noopener" hidden>
+              <span id="sourceLabel"></span>
+              <span data-icon="arrowUpRight" data-size="11"></span>
+            </a>
+            <span id="sourceSep" class="meta-dot" hidden>·</span>
+            <span id="meta" class="intro-meta-text"></span>
+          </div>
           <h1 id="title"></h1>
           <p id="englishTitle"></p>
-          <div class="intro-foot">
-            <a id="source" class="source-link" target="_blank" rel="noopener">
-              <span>Original interview</span>
-              <span data-icon="arrowUpRight" data-size="13"></span>
-            </a>
-          </div>
         </section>
-        <div class="columnbar">
-          <div class="underline-tabs" role="tablist" aria-label="Reading mode">
-            <button data-mode="both" class="utab selected" role="tab">Bilingual</button>
-            <button data-mode="en" class="utab" role="tab">English</button>
-            <button data-mode="zh" class="utab" role="tab">Chinese</button>
-          </div>
-          <div class="columnbar-right">
-            <span id="progressText">0% read</span>
-          </div>
-        </div>
         <div id="reading"></div>
       </article>
     </section>
@@ -222,7 +217,6 @@
       <div class="notes-shell">
         <header class="notes-header">
           <div>
-            <div class="intro-meta" id="notesEyebrow">NOTES</div>
             <h1 id="notesHeading">All notes</h1>
             <p id="notesSubheading" class="notes-subheading"></p>
           </div>
@@ -235,17 +229,18 @@
         <div class="notes-controls">
           <div class="notes-search-wrap">
             <span class="search-glyph" data-icon="search" data-size="15"></span>
-            <input id="notesSearch" type="search" placeholder="Search notes, quotes, speakers, tags…">
+            <input id="notesSearch" type="search" placeholder="Search notes…">
           </div>
           <div class="notes-filters">
-            <select id="notesEpisodeFilter" aria-label="Filter by episode">
+            <select id="notesEpisodeFilter" class="frameless-select" aria-label="Filter by episode">
               <option value="">All episodes</option>
             </select>
-            <select id="notesSort" aria-label="Sort notes">
+            <select id="notesSort" class="frameless-select" aria-label="Sort notes">
               <option value="updatedAt-desc">Recently edited</option>
               <option value="createdAt-desc">Newest first</option>
               <option value="createdAt-asc">Oldest first</option>
             </select>
+            <div class="notes-filter-spacer"></div>
             <div class="density-seg" role="group" aria-label="List density">
               <button id="densityCozyBtn" class="density-btn active" type="button" title="Comfortable view" aria-label="Comfortable view">
                 <span data-icon="listCozy" data-size="14"></span>
@@ -255,8 +250,7 @@
               </button>
             </div>
             <button id="toggleSelectModeBtn" class="quiet-btn">Select</button>
-            <button id="exportMarkdownBtn" class="primary-btn">
-              <span data-icon="download" data-size="14"></span>
+            <button id="exportMarkdownBtn" class="quiet-outline-btn">
               <span>Export</span>
             </button>
           </div>
@@ -278,38 +272,30 @@
     </section>
   </main>
 
-  <footer class="player">
-    <div class="player-controls">
-      <button id="back" class="transport-btn" aria-label="Back 15 seconds" title="Back 15s">
-        <span data-icon="back15" data-size="18"></span>
-      </button>
-      <button id="play" class="play-btn" aria-label="Play">
-        <span data-icon="play" data-size="15"></span>
-      </button>
-      <button id="forward" class="transport-btn" aria-label="Forward 15 seconds" title="Forward 15s">
-        <span data-icon="forward15" data-size="18"></span>
-      </button>
-    </div>
-    <div class="player-info">
-      <div class="player-title-row">
-        <span id="playing"></span>
+  <footer id="audioPlayerBar" class="player">
+    <input id="seek" class="scrubber-top" type="range" min="0" value="0" step="0.1" aria-label="Playback position">
+    <div class="player-row">
+      <div class="player-left">
+        <button id="play" class="play-btn" aria-label="Play">
+          <span data-icon="play" data-size="12"></span>
+        </button>
+        <button id="back" class="transport-btn" aria-label="Back 15 seconds" title="Back 15s">
+          <span data-icon="back15" data-size="16"></span>
+        </button>
+        <button id="forward" class="transport-btn" aria-label="Forward 15 seconds" title="Forward 15s">
+          <span data-icon="forward15" data-size="16"></span>
+        </button>
+        <span id="playing" class="player-title"></span>
+      </div>
+      <div class="player-right">
         <span class="player-time">
           <span id="elapsed">00:00</span>
           <span class="time-sep">/</span>
           <span id="duration">00:00</span>
         </span>
+        <button id="speedBtn" class="player-text-btn" type="button" title="Click to change playback speed">1.0×</button>
+        <button id="followBtn" class="player-text-btn" type="button" aria-pressed="false" title="Follow playing paragraph">Follow</button>
       </div>
-      <input id="seek" class="scrubber" type="range" min="0" value="0" step="0.1" aria-label="Playback position">
-    </div>
-    <div class="player-right">
-      <select id="speed" class="speed-select" aria-label="Playback speed">
-        <option value="0.75">0.75×</option>
-        <option value="1" selected>1.0×</option>
-        <option value="1.25">1.25×</option>
-        <option value="1.5">1.5×</option>
-        <option value="2">2.0×</option>
-      </select>
-      <label class="follow"><input type="checkbox" id="follow"> <span>Follow audio</span></label>
     </div>
     <audio id="audio" preload="metadata"></audio>
   </footer>

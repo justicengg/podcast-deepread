@@ -20,7 +20,7 @@
   hydrateIcons();
 
   const totalDuration = episodes.reduce((sum, ep) => sum + (Number(ep.duration) || 0), 0);
-  $('collectionSummary').textContent = String(episodes.length);
+  if ($('collectionSummary')) $('collectionSummary').textContent = String(episodes.length);
   $('collectionStats').textContent =
     episodes.length +
     (episodes.length === 1 ? ' episode · ' : ' episodes · ') +
@@ -316,13 +316,17 @@
   function applyTheme(t) {
     const valid = t === 'white' || t === 'dark' ? t : 'paper';
     document.documentElement.className = valid === 'paper' ? '' : valid;
-    $('theme').value = valid;
+    document.querySelectorAll('[data-theme-opt]').forEach((b) => {
+      b.classList.toggle('is-active', b.dataset.themeOpt === valid);
+    });
     localStorage.setItem('karp-theme', valid);
   }
 
   $('small').onclick = () => applyFont(fontSize - 1);
   $('large').onclick = () => applyFont(fontSize + 1);
-  $('theme').onchange = () => applyTheme($('theme').value);
+  document.querySelectorAll('[data-theme-opt]').forEach((b) => {
+    b.onclick = () => applyTheme(b.dataset.themeOpt);
+  });
   $('focus').onclick = () => document.body.classList.toggle('focus');
   $('expandSidebarBtn').onclick = () => document.body.classList.remove('focus');
   $('menu').onclick = () => document.body.classList.toggle('nav-open');
@@ -422,6 +426,8 @@
     $('notesView').hidden = isLib;
 
     $('searchBtn').hidden = !isLib;
+    if ($('topModeSwitch')) $('topModeSwitch').hidden = !isLib;
+    if ($('progressText')) $('progressText').hidden = !isLib;
     updateReturnBar();
 
     if (!isLib) {
@@ -450,8 +456,6 @@
     const parts = [];
     if (ep.date) parts.push(ep.date);
     parts.push(formatShortDuration(ep.duration));
-    const prog = store.getProgress(ep.id);
-    if (prog && prog.percent > 0) parts.push(prog.percent + '%');
     return parts.join(' · ');
   }
 
@@ -526,11 +530,11 @@
 
       const ico = el('span', 'nav-ico');
       ico.append(Icons.el('collection', 15));
-      parentBtn.append(
-        ico,
-        el('span', 'ep-title', group.name),
-        el('span', 'quiet-count', String(group.items.length))
-      );
+      parentBtn.append(ico, el('span', 'ep-title', group.name));
+      // Show folder item count only when collapsed; expanded list speaks for itself
+      if (!isOpen) {
+        parentBtn.append(el('span', 'quiet-count', String(group.items.length)));
+      }
 
       parentBtn.addEventListener('click', () => {
         if (openGroups.has(group.name)) openGroups.delete(group.name);
@@ -793,23 +797,7 @@
     const actions = segEl.querySelector('.seg-actions');
     if (actions) {
       actions.replaceChildren();
-      if (hasNotes) {
-        const noteCount = segNotes.filter((n) => n.type === 'note').length;
-        const label = noteCount
-          ? noteCount + (noteCount === 1 ? ' note' : ' notes')
-          : segNotes.length + (segNotes.length === 1 ? ' highlight' : ' highlights');
-        const pill = el('button', 'seg-note-count', label);
-        pill.type = 'button';
-        pill.title = openDrawerSegIds.has(row.id) ? 'Hide notes' : 'Show notes';
-        pill.addEventListener('click', () => {
-          if (openDrawerSegIds.has(row.id)) openDrawerSegIds.delete(row.id);
-          else openDrawerSegIds.add(row.id);
-          refreshSegmentMetaAndExtras(segEl, segIdx);
-        });
-        actions.append(pill);
-      }
-      const addBtn = el('button', 'seg-add-note');
-      addBtn.append(Icons.el('noteAdd', 13), document.createTextNode(hasDraft ? 'Draft' : 'Note'));
+      const addBtn = el('button', 'seg-add-note', hasDraft ? 'Draft' : '+ Note');
       addBtn.type = 'button';
       addBtn.title = hasDraft ? 'Resume saved draft (N)' : 'Add a note below this paragraph (N)';
       if (hasDraft) addBtn.style.opacity = '1';
@@ -817,6 +805,23 @@
         openComposerForSegment(segIdx, '', '', null);
       });
       actions.append(addBtn);
+
+      if (hasNotes) {
+        const total = segNotes.length;
+        const anchor = el('button', 'seg-note-count');
+        anchor.type = 'button';
+        anchor.append(Icons.el('notes', 12), el('span', '', String(total)));
+        anchor.title =
+          (openDrawerSegIds.has(row.id) ? 'Hide ' : 'View ') +
+          total +
+          (total === 1 ? ' note on this paragraph' : ' notes on this paragraph');
+        anchor.addEventListener('click', () => {
+          if (openDrawerSegIds.has(row.id)) openDrawerSegIds.delete(row.id);
+          else openDrawerSegIds.add(row.id);
+          refreshSegmentMetaAndExtras(segEl, segIdx);
+        });
+        actions.append(anchor);
+      }
     }
 
     segEl.querySelectorAll('.inline-composer, .inline-notes-drawer').forEach((n) => n.remove());
@@ -1024,10 +1029,8 @@
     $('seek').disabled = !hasAudio;
 
     const title = ep.name || ep.title;
-    $('playing').textContent =
-      title +
-      (labelSuffix ? ' · ' + labelSuffix : '') +
-      (hasAudio ? '' : ' (No local audio attached)');
+    $('playing').textContent = title + (labelSuffix ? ' · ' + labelSuffix : '');
+    document.body.classList.toggle('no-audio-bar', !hasAudio);
 
     if (!hasAudio) {
       audio.pause();
@@ -1112,20 +1115,23 @@
     }
     $('title').textContent = ep.title || ep.name;
     $('englishTitle').textContent = ep.name && ep.name !== ep.title ? ep.name : '';
-    const metaParts = [];
-    if (ep.channel) metaParts.push(ep.channel);
-    if (ep.date) metaParts.push(ep.date);
-    metaParts.push(fmt(ep.duration));
-    metaParts.push(ep.rows.length + ' segments');
-    $('meta').textContent = metaParts.join('  ·  ');
 
     const sourceLink = $('source');
+    const sourceLabel = $('sourceLabel');
+    const sourceSep = $('sourceSep');
+    const metaParts = [];
     if (ep.url) {
       sourceLink.href = ep.url;
       sourceLink.hidden = false;
+      if (sourceLabel) sourceLabel.textContent = ep.channel || 'Source';
     } else {
       sourceLink.hidden = true;
+      if (ep.channel) metaParts.push(ep.channel);
     }
+    if (ep.date) metaParts.push(ep.date);
+    metaParts.push(fmt(ep.duration));
+    $('meta').textContent = metaParts.join(' · ');
+    if (sourceSep) sourceSep.hidden = !(ep.url && metaParts.length > 0);
 
     // Only replace audio player if nothing is currently playing
     if (playingEpisodeIdx === -1 || audio.paused) {
@@ -1134,6 +1140,7 @@
 
     const hasAudio = Boolean(resolveAudioUrl(ep));
     const frag = document.createDocumentFragment();
+    let prevSpeaker = '';
     ep.rows.forEach((r, j) => {
       const sec = el('section', 'segment');
       sec.id = 'segment-' + j;
@@ -1142,13 +1149,20 @@
 
       const meta = el('div', 'segment-meta');
       const time = el('button', 'timestamp');
-      time.append(Icons.el('play', 11), document.createTextNode(fmt(r.start)));
+      time.append(Icons.el('play', 9), document.createTextNode(fmt(r.start)));
       time.type = 'button';
       time.title = hasAudio ? 'Play from ' + fmt(r.start) : 'No local audio attached';
       time.addEventListener('click', () => playEpisodeAt(currentEpisodeIdx, r.start));
 
+      // Omit repeated speaker label on consecutive paragraphs by the same speaker for book-like continuity
+      const curSpeaker = (r.speaker || '').trim();
+      const showSpeaker = curSpeaker && curSpeaker !== prevSpeaker;
+      prevSpeaker = curSpeaker;
+
       const actions = el('div', 'seg-actions');
-      meta.append(time, el('span', 'seg-speaker', r.speaker || ''), actions);
+      meta.append(time);
+      if (showSpeaker) meta.append(el('span', 'seg-speaker', curSpeaker));
+      meta.append(actions);
 
       const pair = el('div', 'parallel');
       const enP = el('p', 'en');
@@ -1181,10 +1195,9 @@
     const layoutCls =
       bilingualLayout === 'split' || bilingualLayout === 'stacked' ? bilingualLayout : 'auto';
     $('reading').className = 'mode-' + m + ' layout-' + layoutCls;
-    const layoutSelect = $('bilingualLayout');
-    if (layoutSelect) {
-      layoutSelect.value = layoutCls;
-    }
+    document.querySelectorAll('[data-layout-opt]').forEach((b) => {
+      b.classList.toggle('is-active', b.dataset.layoutOpt === layoutCls);
+    });
     if ($('bilingualLayoutRow')) {
       $('bilingualLayoutRow').hidden = m !== 'both';
     }
@@ -1198,19 +1211,20 @@
     b.onclick = () => setMode(b.dataset.mode);
   });
 
-  if ($('bilingualLayout')) {
-    $('bilingualLayout').value =
-      bilingualLayout === 'split' || bilingualLayout === 'stacked' ? bilingualLayout : 'auto';
-    $('bilingualLayout').onchange = () => {
-      bilingualLayout = $('bilingualLayout').value || 'auto';
+  document.querySelectorAll('[data-layout-opt]').forEach((b) => {
+    b.onclick = () => {
+      bilingualLayout = b.dataset.layoutOpt || 'auto';
       localStorage.setItem('deepread-bilingual-layout', bilingualLayout);
       setMode(mode);
     };
-  }
+  });
 
   // ---------------- Audio Player Events ----------------
+  const SPEEDS = [1, 1.25, 1.5, 2, 0.75];
+  let speedIdx = 0;
+  let followAudio = false;
+
   function updateActiveSegment() {
-    // Only highlight reading paragraph if the playing episode matches the currently viewed Library episode
     if (playingEpisodeIdx !== currentEpisodeIdx) {
       if (activeSegIdx >= 0) {
         $('segment-' + activeSegIdx)?.classList.remove('active');
@@ -1233,7 +1247,7 @@
     if (idx >= 0) {
       const target = $('segment-' + idx);
       target?.classList.add('active');
-      if ($('follow').checked && !audio.paused && workspace === 'library') {
+      if (followAudio && !audio.paused && workspace === 'library') {
         target?.scrollIntoView({ behavior: 'smooth', block: 'center' });
       }
     }
@@ -1249,11 +1263,11 @@
     $('duration').textContent = fmt(audio.duration);
   });
   audio.addEventListener('play', () => {
-    $('play').innerHTML = Icons.svg('pause', 15);
+    $('play').innerHTML = Icons.svg('pause', 12);
     $('play').setAttribute('aria-label', 'Pause');
   });
   audio.addEventListener('pause', () => {
-    $('play').innerHTML = Icons.svg('play', 15);
+    $('play').innerHTML = Icons.svg('play', 12);
     $('play').setAttribute('aria-label', 'Play');
   });
   $('play').onclick = () => (audio.paused ? audio.play().catch(console.error) : audio.pause());
@@ -1263,7 +1277,21 @@
     audio.currentTime = Math.min(audio.duration || (ep ? ep.duration : 0), audio.currentTime + 15);
   };
   $('seek').oninput = () => (audio.currentTime = Number($('seek').value));
-  $('speed').onchange = () => (audio.playbackRate = parseFloat($('speed').value));
+  if ($('speedBtn')) {
+    $('speedBtn').onclick = () => {
+      speedIdx = (speedIdx + 1) % SPEEDS.length;
+      const rate = SPEEDS[speedIdx];
+      audio.playbackRate = rate;
+      $('speedBtn').textContent = rate.toFixed(rate % 1 === 0 ? 1 : rate === 1.5 ? 1 : 2) + '×';
+    };
+  }
+  if ($('followBtn')) {
+    $('followBtn').onclick = () => {
+      followAudio = !followAudio;
+      $('followBtn').classList.toggle('is-active', followAudio);
+      $('followBtn').setAttribute('aria-pressed', String(followAudio));
+    };
+  }
 
   // ---------------- In-episode Search ----------------
   function runEpisodeSearch() {
@@ -1295,24 +1323,23 @@
   $('prevMatch').onclick = () => jumpSearchMatch(-1);
   $('nextMatch').onclick = () => jumpSearchMatch(1);
 
-  // ---------------- Reading Scroll Progress ----------------
+  // ---------------- Reading Scroll Progress & Scroll-Edge Topbar ----------------
   let scrollTimer = null;
   window.addEventListener(
     'scroll',
     () => {
+      const topbar = $('topbar');
+      if (topbar) topbar.classList.toggle('is-scrolled', window.scrollY > 6);
       if (workspace !== 'library') return;
       const max = document.documentElement.scrollHeight - window.innerHeight;
       const pct = Math.round(Math.max(0, Math.min(1, window.scrollY / Math.max(max, 1))) * 100);
-      $('progressText').textContent = pct + '% read';
+      $('progressText').textContent = pct + '%';
       clearTimeout(scrollTimer);
       scrollTimer = setTimeout(() => {
         const ep = episodes[currentEpisodeIdx];
         if (!ep) return;
         localStorage.setItem('karp-scroll-' + currentEpisodeIdx, window.scrollY);
         store.setProgress(ep.id, window.scrollY, pct);
-        // Update sidebar progress meta quietly without full tree rebuild
-        const activeMeta = $('episodes').querySelector('.tree-child.active .tree-child-meta');
-        if (activeMeta) activeMeta.textContent = buildEpisodeMetaText(ep);
       }, 350);
     },
     { passive: true }
@@ -1739,7 +1766,6 @@
     if (notesFilter.view === 'collection' && notesFilter.collectionId) {
       const col = colMap.get(notesFilter.collectionId);
       if (col) {
-        $('notesEyebrow').textContent = 'COLLECTION';
         $('notesHeading').textContent = col.name;
         $('notesSubheading').textContent =
           col.description || list.length + (list.length === 1 ? ' linked note' : ' linked notes');
@@ -1753,19 +1779,15 @@
         return;
       }
     } else if (notesFilter.view === 'highlights') {
-      $('notesEyebrow').textContent = 'HIGHLIGHTS';
       $('notesHeading').textContent = 'Highlights & saved';
       $('notesSubheading').textContent =
         list.length + (list.length === 1 ? ' saved passage' : ' saved passages');
       $('crumb').textContent = 'Highlights';
       $('collectionActions').hidden = true;
     } else {
-      $('notesEyebrow').textContent = 'NOTES';
       $('notesHeading').textContent = 'All notes';
       $('notesSubheading').textContent =
-        'Thoughts, highlights, and writing material across episodes · ' +
-        list.length +
-        (list.length === 1 ? ' item' : ' items');
+        list.length + (list.length === 1 ? ' item' : ' items');
       $('crumb').textContent = 'All notes';
       $('collectionActions').hidden = true;
     }
@@ -1775,6 +1797,10 @@
     $('bulkBar').hidden = !selectMode;
     $('toggleSelectModeBtn').textContent = selectMode ? 'Done' : 'Select';
     $('bulkCount').textContent = selectedNoteIds.size + ' selected';
+    const exportBtn = $('exportMarkdownBtn');
+    if (exportBtn) {
+      exportBtn.classList.toggle('is-emphasized', selectMode && selectedNoteIds.size > 0);
+    }
 
     const container = $('notesList');
     container.replaceChildren();
@@ -1816,6 +1842,10 @@
           if (check.checked) selectedNoteIds.add(note.id);
           else selectedNoteIds.delete(note.id);
           $('bulkCount').textContent = selectedNoteIds.size + ' selected';
+          const exportBtn = $('exportMarkdownBtn');
+          if (exportBtn) {
+            exportBtn.classList.toggle('is-emphasized', selectMode && selectedNoteIds.size > 0);
+          }
         };
         top.append(check);
       }
