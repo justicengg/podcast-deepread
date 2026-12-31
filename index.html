@@ -237,30 +237,34 @@
           <div class="notes-search-wrap">
             <span class="search-glyph" data-icon="search" data-size="14"></span>
             <input id="notesSearch" type="search" placeholder="Search notes…">
+            <button id="notesSearchClear" class="search-clear-btn" type="button" aria-label="Clear search" hidden>
+              <span data-icon="close" data-size="11"></span>
+            </button>
           </div>
-          <select id="notesEpisodeFilter" class="frameless-select" aria-label="Filter by episode">
-            <option value="">All episodes</option>
-          </select>
-          <select id="notesSort" class="frameless-select" aria-label="Sort notes">
-            <option value="updatedAt-desc">Recently edited</option>
-            <option value="createdAt-desc">Newest first</option>
-            <option value="createdAt-asc">Oldest first</option>
-          </select>
+
+          <div class="dd-wrap" id="epFilterDropdown">
+            <button id="epFilterTrigger" class="dd-trigger" type="button" aria-haspopup="listbox" aria-expanded="false" aria-label="Filter by episode">
+              <span id="epFilterLabel" class="dd-val">All episodes</span>
+              <span class="dd-chev" data-icon="chevronDown" data-size="12"></span>
+            </button>
+            <div id="epFilterMenu" class="pop-menu" role="listbox" aria-label="Filter by episode" hidden></div>
+          </div>
+
+          <div class="dd-wrap" id="sortDropdown">
+            <button id="sortTrigger" class="dd-trigger" type="button" aria-haspopup="listbox" aria-expanded="false" aria-label="Sort notes">
+              <span id="sortLabel" class="dd-val">Recently edited</span>
+              <span class="dd-chev" data-icon="chevronDown" data-size="12"></span>
+            </button>
+            <div id="sortMenu" class="pop-menu pop-menu-sm" role="listbox" aria-label="Sort notes" hidden></div>
+          </div>
+
           <div class="notes-filter-spacer"></div>
+          <button id="bulkSelectAllBtn" class="quiet-text-btn" type="button" hidden>Select all</button>
           <button id="toggleSelectModeBtn" class="quiet-text-btn" type="button">Select</button>
           <button id="exportMarkdownBtn" class="quiet-outline-btn" type="button">Export</button>
         </div>
 
         <div id="activeFilterChips" class="active-filter-chips" hidden></div>
-
-        <div id="bulkBar" class="bulk-bar" hidden>
-          <span id="bulkCount">0 selected</span>
-          <div class="bulk-actions">
-            <button id="bulkSelectAllBtn" class="quiet-btn">Select all</button>
-            <button id="bulkExportBtn" class="primary-btn">Export selected</button>
-            <button id="bulkCancelBtn" class="quiet-btn">Cancel</button>
-          </div>
-        </div>
 
         <div id="notesList" class="notes-list"></div>
       </div>
@@ -301,12 +305,10 @@
       <span data-icon="highlight" data-size="14"></span>
       <span>Highlight</span>
     </button>
-    <span class="pop-divider"></span>
     <button id="selNoteBtn" type="button">
       <span data-icon="noteAdd" data-size="14"></span>
       <span>Note</span>
     </button>
-    <span class="pop-divider"></span>
     <button id="selBookmarkBtn" type="button">
       <span data-icon="bookmark" data-size="14"></span>
       <span>Save</span>
@@ -319,7 +321,7 @@
       <div class="modal-head">
         <h3 id="collectionModalTitle">New collection</h3>
         <button class="tool-icon-btn" data-close-modal="collectionModal" aria-label="Close">
-          <span data-icon="close" data-size="16"></span>
+          <span data-icon="close" data-size="15"></span>
         </button>
       </div>
       <form id="collectionForm" class="modal-body">
@@ -345,18 +347,20 @@
       <div class="modal-head">
         <h3 id="exportModalTitle">Export Markdown</h3>
         <button class="tool-icon-btn" data-close-modal="exportModal" aria-label="Close">
-          <span data-icon="close" data-size="16"></span>
+          <span data-icon="close" data-size="15"></span>
         </button>
       </div>
       <div class="modal-body">
         <div class="export-options">
-          <label class="checkbox-label">
-            <input type="checkbox" id="exportIncludeContext" checked>
+          <label class="switch-row">
             <span>Include full bilingual context (collapsible)</span>
+            <input type="checkbox" id="exportIncludeContext" class="sr-switch" checked>
+            <span class="switch-pill" aria-hidden="true"></span>
           </label>
-          <label class="checkbox-label">
-            <input type="checkbox" id="exportIncludeMeta" checked>
+          <label class="switch-row">
             <span>Include source, link, timestamp &amp; tags</span>
+            <input type="checkbox" id="exportIncludeMeta" class="sr-switch" checked>
+            <span class="switch-pill" aria-hidden="true"></span>
           </label>
         </div>
         <textarea id="exportPreview" class="export-preview" readonly aria-label="Markdown preview"></textarea>
@@ -364,11 +368,11 @@
           <span id="exportStats" class="modal-hint"></span>
           <div class="modal-foot-btns">
             <button type="button" id="copyMarkdownBtn" class="quiet-btn">
-              <span data-icon="copy" data-size="13"></span>
+              <span data-icon="copy" data-size="14"></span>
               <span>Copy</span>
             </button>
             <button type="button" id="downloadMarkdownBtn" class="primary-btn">
-              <span data-icon="download" data-size="13"></span>
+              <span data-icon="download" data-size="14"></span>
               <span>Download .md</span>
             </button>
           </div>
@@ -383,7 +387,7 @@
       <div class="modal-head">
         <h3 id="backupModalTitle">Backup &amp; restore</h3>
         <button class="tool-icon-btn" data-close-modal="backupModal" aria-label="Close">
-          <span data-icon="close" data-size="16"></span>
+          <span data-icon="close" data-size="15"></span>
         </button>
       </div>
       <div class="modal-body">
@@ -394,7 +398,7 @@
           <p id="lastBackupInfo" class="backup-meta-line"></p>
           <div class="modal-foot-btns">
             <button type="button" id="downloadBackupBtn" class="primary-btn">
-              <span data-icon="download" data-size="13"></span>
+              <span data-icon="download" data-size="14"></span>
               <span>Export JSON</span>
             </button>
             <button type="button" id="retrySyncBtn" class="quiet-btn" hidden>Retry local sync</button>
@@ -411,9 +415,10 @@
               <input type="radio" name="restoreMode" value="replace">
               <span>Replace (overwrite all local notes, drafts &amp; progress)</span>
             </label>
-            <label class="checkbox-label restore-extra">
-              <input type="checkbox" id="restoreDeletedCheck">
+            <label class="switch-row restore-extra">
               <span>Also restore items previously deleted (Merge mode)</span>
+              <input type="checkbox" id="restoreDeletedCheck" class="sr-switch">
+              <span class="switch-pill" aria-hidden="true"></span>
             </label>
           </div>
           <input type="file" id="restoreFileInput" accept=".json,application/json" hidden>
@@ -425,6 +430,20 @@
           <p class="modal-hint">Edits from an older database generation or concurrent tab conflicts are kept here so nothing is lost silently.</p>
           <div id="conflictsList" class="conflicts-list"></div>
         </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Custom Confirm Dialog (replaces native browser window.confirm) -->
+  <div id="confirmModal" class="modal-backdrop" hidden>
+    <div class="modal-dialog modal-confirm" role="alertdialog" aria-modal="true" aria-labelledby="confirmModalTitle" aria-describedby="confirmModalDesc">
+      <div class="modal-head">
+        <h3 id="confirmModalTitle">Confirm</h3>
+      </div>
+      <p id="confirmModalDesc" class="confirm-desc"></p>
+      <div class="modal-foot">
+        <button type="button" id="confirmCancelBtn" class="quiet-btn">Cancel</button>
+        <button type="button" id="confirmOkBtn" class="danger-btn">Delete</button>
       </div>
     </div>
   </div>

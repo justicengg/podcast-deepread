@@ -391,7 +391,8 @@
     notesFilter = Object.assign({}, snap.filter);
     expandedNoteIds = new Set(snap.expandedNoteIds || []);
     $('notesSearch').value = notesFilter.query || '';
-    $('notesSort').value = notesFilter.sort || 'updatedAt-desc';
+    if ($('notesSearchClear')) $('notesSearchClear').hidden = !notesFilter.query;
+    if (typeof renderSortDropdown === 'function') renderSortDropdown();
     setWorkspace('notes', true);
     requestAnimationFrame(() => {
       window.scrollTo(0, snap.scrollY || 0);
@@ -853,8 +854,14 @@
         });
         const delBtn = el('button', '', 'Delete');
         delBtn.type = 'button';
-        delBtn.addEventListener('click', () => {
-          if (confirm('Delete this item?')) {
+        delBtn.addEventListener('click', async () => {
+          const ok = await openConfirmDialog({
+            title: 'Delete this note?',
+            message: 'This note will be removed from your local SQLite archive. Your original transcript passage stays untouched.',
+            confirmLabel: 'Delete',
+            danger: true
+          });
+          if (ok) {
             store.deleteNote(note.id);
             showToast('Deleted');
           }
@@ -1599,15 +1606,73 @@
     });
   }
 
-  function populateEpisodeFilterDropdown() {
-    const sel = $('notesEpisodeFilter');
-    const currentVal = notesFilter.episodeId;
-    const validVals = new Set(['']);
+  const SORT_OPTIONS = [
+    { value: 'updatedAt-desc', label: 'Recently edited' },
+    { value: 'createdAt-desc', label: 'Newest first' },
+    { value: 'createdAt-asc', label: 'Oldest first' }
+  ];
 
-    sel.replaceChildren();
-    const optAll = el('option', '', 'All episodes');
-    optAll.value = '';
-    sel.append(optAll);
+  function closeAllDropdowns() {
+    ['epFilterMenu', 'sortMenu'].forEach((id) => {
+      const m = $(id);
+      if (m) m.hidden = true;
+    });
+    ['epFilterTrigger', 'sortTrigger'].forEach((id) => {
+      const t = $(id);
+      if (t) t.setAttribute('aria-expanded', 'false');
+    });
+  }
+
+  function makeDropdownItem(label, value, isSelected, onPick) {
+    const btn = el('button', 'pop-item' + (isSelected ? ' is-selected' : ''));
+    btn.type = 'button';
+    btn.setAttribute('role', 'option');
+    btn.setAttribute('aria-selected', String(isSelected));
+    btn.title = label;
+    const txt = el('span', 'label-txt', label);
+    const check = el('span', 'check-slot');
+    if (isSelected) check.append(Icons.el('check', 14));
+    btn.append(txt, check);
+    btn.onclick = (ev) => {
+      ev.stopPropagation();
+      closeAllDropdowns();
+      onPick(value);
+    };
+    return btn;
+  }
+
+  function renderSortDropdown() {
+    const menu = $('sortMenu');
+    const labelEl = $('sortLabel');
+    if (!menu || !labelEl) return;
+    menu.replaceChildren();
+    const cur = notesFilter.sort || 'updatedAt-desc';
+    const activeOpt = SORT_OPTIONS.find((o) => o.value === cur) || SORT_OPTIONS[0];
+    labelEl.textContent = activeOpt.label;
+    SORT_OPTIONS.forEach((opt) => {
+      menu.append(
+        makeDropdownItem(opt.label, opt.value, opt.value === cur, (val) => {
+          notesFilter.sort = val;
+          renderSortDropdown();
+          renderNotesView();
+        })
+      );
+    });
+  }
+
+  function populateEpisodeFilterDropdown() {
+    const menu = $('epFilterMenu');
+    const labelEl = $('epFilterLabel');
+    if (!menu || !labelEl) return;
+    const currentVal = notesFilter.episodeId || '';
+    const validLabels = new Map([['', 'All episodes']]);
+    const pickEpisode = (val) => {
+      notesFilter.episodeId = val;
+      renderNotesView();
+    };
+
+    menu.replaceChildren();
+    menu.append(makeDropdownItem('All episodes', '', currentVal === '', pickEpisode));
 
     if (hasEpisodeGroups()) {
       const grouped = new Map();
@@ -1617,41 +1682,40 @@
         grouped.get(g).push(e);
       });
       grouped.forEach((eps, groupName) => {
-        const og = document.createElement('optgroup');
-        og.label = groupName;
+        menu.append(el('div', 'pop-group-label', groupName));
         if (eps.length > 1) {
-          const allInGroup = el('option', '', 'All in ' + groupName);
-          allInGroup.value = 'group:' + groupName;
-          validVals.add(allInGroup.value);
-          og.append(allInGroup);
+          const gVal = 'group:' + groupName;
+          const gLabel = 'All in ' + groupName;
+          validLabels.set(gVal, gLabel);
+          menu.append(makeDropdownItem(gLabel, gVal, currentVal === gVal, pickEpisode));
         }
         eps.forEach((e) => {
-          const opt = el('option', '', e.name || e.title);
-          opt.value = e.id;
-          validVals.add(e.id);
-          og.append(opt);
+          const title = e.name || e.title;
+          validLabels.set(e.id, title);
+          menu.append(makeDropdownItem(title, e.id, currentVal === e.id, pickEpisode));
         });
-        sel.append(og);
       });
     } else {
       episodes.forEach((e) => {
-        const opt = el('option', '', e.name || e.title);
-        opt.value = e.id;
-        validVals.add(e.id);
-        sel.append(opt);
+        const title = e.name || e.title;
+        validLabels.set(e.id, title);
+        menu.append(makeDropdownItem(title, e.id, currentVal === e.id, pickEpisode));
       });
     }
 
     store.getNotes().forEach((n) => {
-      if (n.episodeId && !validVals.has(n.episodeId)) {
-        const opt = el('option', '', n.episodeName || n.episodeTitle || n.episodeId);
-        opt.value = n.episodeId;
-        validVals.add(n.episodeId);
-        sel.append(opt);
+      if (n.episodeId && !validLabels.has(n.episodeId)) {
+        const title = n.episodeName || n.episodeTitle || n.episodeId;
+        validLabels.set(n.episodeId, title);
+        menu.append(makeDropdownItem(title, n.episodeId, currentVal === n.episodeId, pickEpisode));
       }
     });
 
-    sel.value = validVals.has(currentVal) ? currentVal : '';
+    if (!validLabels.has(currentVal)) {
+      notesFilter.episodeId = '';
+    }
+    labelEl.textContent = validLabels.get(notesFilter.episodeId) || 'All episodes';
+    renderSortDropdown();
   }
 
   function renderActiveFilterChips() {
@@ -1660,34 +1724,9 @@
     const chips = [];
     if (notesFilter.tag) {
       chips.push({
-        label: 'Tag: #' + notesFilter.tag,
+        label: '#' + notesFilter.tag,
         clear: () => {
           notesFilter.tag = '';
-        }
-      });
-    }
-    if (notesFilter.episodeId) {
-      let label;
-      if (notesFilter.episodeId.startsWith('group:')) {
-        label = 'Folder: ' + notesFilter.episodeId.slice(6);
-      } else {
-        const ep = episodes.find((e) => e.id === notesFilter.episodeId);
-        label = 'Episode: ' + (ep ? ep.name || ep.title : notesFilter.episodeId);
-      }
-      chips.push({
-        label,
-        clear: () => {
-          notesFilter.episodeId = '';
-          $('notesEpisodeFilter').value = '';
-        }
-      });
-    }
-    if (notesFilter.query.trim()) {
-      chips.push({
-        label: 'Search: “' + notesFilter.query.trim() + '”',
-        clear: () => {
-          notesFilter.query = '';
-          $('notesSearch').value = '';
         }
       });
     }
@@ -1695,7 +1734,8 @@
     chips.forEach((c) => {
       const chip = el('span', 'filter-chip', c.label);
       const x = el('button');
-      x.append(Icons.el('close', 12));
+      x.type = 'button';
+      x.append(Icons.el('close', 11));
       x.setAttribute('aria-label', 'Remove filter');
       x.onclick = () => {
         c.clear();
@@ -1798,10 +1838,9 @@
 
     renderActiveFilterChips();
 
-    $('bulkBar').hidden = !selectMode;
+    if ($('bulkSelectAllBtn')) $('bulkSelectAllBtn').hidden = !selectMode;
     $('toggleSelectModeBtn').textContent = selectMode ? 'Done' : 'Select';
     $('toggleSelectModeBtn').classList.toggle('is-active', selectMode);
-    $('bulkCount').textContent = selectedNoteIds.size + ' selected';
     const exportBtn = $('exportMarkdownBtn');
     if (exportBtn) {
       const hasSel = selectMode && selectedNoteIds.size > 0;
@@ -1863,7 +1902,6 @@
         check.onchange = () => {
           if (check.checked) selectedNoteIds.add(note.id);
           else selectedNoteIds.delete(note.id);
-          $('bulkCount').textContent = selectedNoteIds.size + ' selected';
           const eb = $('exportMarkdownBtn');
           if (eb) {
             const hasSel = selectMode && selectedNoteIds.size > 0;
@@ -2012,9 +2050,15 @@
         const delItem = el('button', 'note-more-item danger');
         delItem.type = 'button';
         delItem.append(Icons.el('trash', 13), document.createTextNode('Delete'));
-        delItem.onclick = () => {
+        delItem.onclick = async () => {
           openMoreMenuNoteId = null;
-          if (confirm('Delete this note?')) {
+          const ok = await openConfirmDialog({
+            title: 'Delete this note?',
+            message: 'This note will be removed from your local SQLite archive. Your original transcript passage stays untouched.',
+            confirmLabel: 'Delete',
+            danger: true
+          });
+          if (ok) {
             store.deleteNote(note.id);
             selectedNoteIds.delete(note.id);
             showToast('Deleted');
@@ -2068,32 +2112,55 @@
 
   $('notesSearch').oninput = () => {
     notesFilter.query = $('notesSearch').value;
+    if ($('notesSearchClear')) $('notesSearchClear').hidden = !notesFilter.query;
     renderNotesView();
   };
-  $('notesEpisodeFilter').onchange = () => {
-    notesFilter.episodeId = $('notesEpisodeFilter').value;
-    renderNotesView();
-  };
-  $('notesSort').onchange = () => {
-    notesFilter.sort = $('notesSort').value;
-    renderNotesView();
-  };
+  if ($('notesSearchClear')) {
+    $('notesSearchClear').onclick = () => {
+      $('notesSearch').value = '';
+      notesFilter.query = '';
+      $('notesSearchClear').hidden = true;
+      renderNotesView();
+      $('notesSearch').focus();
+    };
+  }
+
+  function bindPopoverDropdown(triggerId, menuId) {
+    const trigger = $(triggerId);
+    const menu = $(menuId);
+    if (!trigger || !menu) return;
+    trigger.onclick = (ev) => {
+      ev.stopPropagation();
+      const willOpen = menu.hidden;
+      closeAllDropdowns();
+      document.querySelectorAll('.note-more-menu').forEach((m) => (m.hidden = true));
+      menu.hidden = !willOpen;
+      trigger.setAttribute('aria-expanded', String(willOpen));
+    };
+  }
+  bindPopoverDropdown('epFilterTrigger', 'epFilterMenu');
+  bindPopoverDropdown('sortTrigger', 'sortMenu');
+  document.addEventListener('click', (ev) => {
+    if (!ev.target.closest('.dd-wrap')) closeAllDropdowns();
+  });
+  document.addEventListener('keydown', (ev) => {
+    if (ev.key === 'Escape') closeAllDropdowns();
+  });
+
   $('toggleSelectModeBtn').onclick = () => {
     selectMode = !selectMode;
     if (!selectMode) selectedNoteIds.clear();
     renderNotesView();
   };
   $('bulkSelectAllBtn').onclick = () => {
-    getFilteredNotes().forEach((n) => selectedNoteIds.add(n.id));
-    renderNotesView();
-  };
-  $('bulkCancelBtn').onclick = () => {
-    selectMode = false;
-    selectedNoteIds.clear();
+    const filtered = getFilteredNotes();
+    const allSelected = filtered.length > 0 && filtered.every((n) => selectedNoteIds.has(n.id));
+    if (allSelected) selectedNoteIds.clear();
+    else filtered.forEach((n) => selectedNoteIds.add(n.id));
     renderNotesView();
   };
 
-  // ---------------- Modals Helpers ----------------
+  // ---------------- Modals & Custom Confirm Dialog ----------------
   function openModal(id) {
     $(id).hidden = false;
   }
@@ -2105,8 +2172,42 @@
   });
   document.querySelectorAll('.modal-backdrop').forEach((backdrop) => {
     backdrop.addEventListener('click', (ev) => {
-      if (ev.target === backdrop) backdrop.hidden = true;
+      if (ev.target === backdrop) {
+        if (backdrop.id === 'confirmModal' && confirmResolver) {
+          resolveConfirm(false);
+        } else {
+          backdrop.hidden = true;
+        }
+      }
     });
+  });
+
+  let confirmResolver = null;
+  function resolveConfirm(result) {
+    const fn = confirmResolver;
+    confirmResolver = null;
+    closeModal('confirmModal');
+    if (fn) fn(result);
+  }
+  function openConfirmDialog({ title, message, confirmLabel = 'Confirm', danger = false }) {
+    return new Promise((resolve) => {
+      confirmResolver = resolve;
+      $('confirmModalTitle').textContent = title || 'Confirm';
+      $('confirmModalDesc').textContent = message || '';
+      const okBtn = $('confirmOkBtn');
+      okBtn.textContent = confirmLabel;
+      okBtn.className = danger ? 'danger-btn' : 'primary-btn';
+      openModal('confirmModal');
+      setTimeout(() => okBtn.focus(), 0);
+    });
+  }
+  if ($('confirmCancelBtn')) $('confirmCancelBtn').onclick = () => resolveConfirm(false);
+  if ($('confirmOkBtn')) $('confirmOkBtn').onclick = () => resolveConfirm(true);
+  document.addEventListener('keydown', (ev) => {
+    if (ev.key === 'Escape' && confirmResolver) {
+      ev.preventDefault();
+      resolveConfirm(false);
+    }
   });
 
   // ---------------- Collections CRUD ----------------
@@ -2124,10 +2225,16 @@
     const col = store.getCollection(notesFilter.collectionId);
     if (col) openCollectionModal(col);
   };
-  $('deleteCollectionBtn').onclick = () => {
+  $('deleteCollectionBtn').onclick = async () => {
     const col = store.getCollection(notesFilter.collectionId);
     if (!col) return;
-    if (confirm('Delete collection "' + col.name + '"? (Notes inside will be kept.)')) {
+    const ok = await openConfirmDialog({
+      title: 'Delete collection “' + col.name + '”?',
+      message: 'All notes inside this collection will be kept safely in your archive.',
+      confirmLabel: 'Delete',
+      danger: true
+    });
+    if (ok) {
       store.deleteCollection(col.id);
       notesFilter.view = 'all';
       notesFilter.collectionId = '';
@@ -2192,6 +2299,16 @@
   }
 
   $('exportMarkdownBtn').onclick = () => {
+    if (selectMode && selectedNoteIds.size > 0) {
+      const selected = store.getNotes().filter((n) => selectedNoteIds.has(n.id));
+      openExportModal(
+        selected,
+        'Selected Notes (' + selected.length + ')',
+        '',
+        'deepread-selected-' + new Date().toISOString().slice(0, 10) + '.md'
+      );
+      return;
+    }
     const list = getFilteredNotes();
     if (notesFilter.view === 'collection' && notesFilter.collectionId) {
       const col = store.getCollection(notesFilter.collectionId);
@@ -2210,16 +2327,6 @@
         'deepread-notes-' + new Date().toISOString().slice(0, 10) + '.md'
       );
     }
-  };
-
-  $('bulkExportBtn').onclick = () => {
-    const selected = store.getNotes().filter((n) => selectedNoteIds.has(n.id));
-    openExportModal(
-      selected,
-      'Selected Notes (' + selected.length + ')',
-      '',
-      'deepread-selected-' + new Date().toISOString().slice(0, 10) + '.md'
-    );
   };
 
   $('exportIncludeContext').onchange = refreshExportPreview;
@@ -2364,8 +2471,10 @@
       const progressCount = Object.keys(parsed.progress || {}).length;
 
       if (restoreMode === 'replace') {
-        const ok = confirm(
-          'Replace all local data with ' +
+        const ok = await openConfirmDialog({
+          title: 'Replace all local data?',
+          message:
+            'This will overwrite your local archive with ' +
             parsed.notes.length +
             ' notes, ' +
             parsed.collections.length +
@@ -2373,8 +2482,10 @@
             draftCount +
             ' drafts, and ' +
             progressCount +
-            ' reading progress records from this backup?\n(A pre-replace safety snapshot will be saved automatically.)'
-        );
+            ' progress records. A pre-replace safety snapshot will be saved automatically.',
+          confirmLabel: 'Replace archive',
+          danger: true
+        });
         if (!ok) {
           ev.target.value = '';
           return;
