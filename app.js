@@ -717,7 +717,7 @@
     const status = el(
       'span',
       'composer-status',
-      initialContent ? 'Draft restored' : 'Auto-saves draft'
+      !onDraftChange ? 'Editing note' : initialContent ? 'Draft restored' : 'Auto-saves draft'
     );
     const btns = el('div', 'composer-btns');
     const cancelBtn = el('button', 'quiet-btn', 'Cancel');

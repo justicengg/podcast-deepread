@@ -4576,6 +4576,44 @@ aside .side-link.side-new-col:hover .nav-ico {
   color: var(--ink);
 }
 
+/* 8. Final Polish: Floating Back-to-Notes Pill (zero top occlusion) & Dark Switch Contrast */
+.return-notes-bar {
+  position: fixed;
+  top: auto;
+  bottom: 24px;
+  right: 24px;
+  left: auto;
+  z-index: 42;
+  padding: 5px 8px 5px 12px;
+  border: 1px solid var(--rule);
+  border-radius: 999px;
+  background: var(--elevated);
+  box-shadow: 0 8px 24px -4px rgba(24, 22, 18, 0.14), 0 2px 6px rgba(24, 22, 18, 0.06);
+  gap: 6px;
+}
+
+body:not(.no-audio-bar) .return-notes-bar {
+  bottom: 62px;
+}
+
+.dark .return-notes-bar {
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(255, 255, 255, 0.08);
+}
+
+.return-notes-bar[hidden] {
+  display: none;
+}
+
+.return-notes-bar .return-notes-btn {
+  margin-left: 0;
+  padding: 3px 4px;
+}
+
+.dark .switch-pill {
+  background: rgba(255, 255, 255, 0.22);
+}
+
+
 
 
 
