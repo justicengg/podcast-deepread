@@ -1562,37 +1562,33 @@
     const colList = $('collectionsList');
     colList.replaceChildren();
     const cols = store.getCollections();
-    if (!cols.length) {
-      colList.append(el('div', 'side-empty', 'No collections yet'));
-    } else {
-      cols.forEach((col) => {
-        const count = all.filter((n) => n.collectionIds.includes(col.id)).length;
-        const btn = el('button', 'side-link');
-        if (notesFilter.view === 'collection' && notesFilter.collectionId === col.id) {
-          btn.classList.add('active');
-        }
-        const left = el('span', 'side-link-left');
-        const icoWrap = el('span', 'nav-ico');
-        icoWrap.append(Icons.el('collection', 15));
-        left.append(icoWrap, el('span', 'side-link-name', col.name));
-        btn.append(left, el('span', 'quiet-count', String(count)));
-        btn.onclick = () => {
-          notesFilter.view = 'collection';
-          notesFilter.collectionId = col.id;
-          renderNotesSidebar();
-          renderNotesView();
-          closeMobileNav();
-        };
-        colList.append(btn);
-      });
-    }
+    cols.forEach((col) => {
+      const count = all.filter((n) => n.collectionIds.includes(col.id)).length;
+      const btn = el('button', 'side-link');
+      if (notesFilter.view === 'collection' && notesFilter.collectionId === col.id) {
+        btn.classList.add('active');
+      }
+      const left = el('span', 'side-link-left');
+      const icoWrap = el('span', 'nav-ico');
+      icoWrap.append(Icons.el('collection', 16));
+      left.append(icoWrap, el('span', 'side-link-name', col.name));
+      btn.append(left, el('span', 'quiet-count', String(count)));
+      btn.onclick = () => {
+        notesFilter.view = 'collection';
+        notesFilter.collectionId = col.id;
+        renderNotesSidebar();
+        renderNotesView();
+        closeMobileNav();
+      };
+      colList.append(btn);
+    });
 
     const tags = store.getAllTags();
     $('tagsSection').hidden = tags.length === 0;
     const tagBox = $('sidebarTags');
     tagBox.replaceChildren();
     tags.forEach(({ name, count }) => {
-      const chip = el('button', 'tag-chip', '#' + name);
+      const chip = el('button', 'tag-chip', name);
       chip.type = 'button';
       chip.title = count + (count === 1 ? ' note' : ' notes');
       if (notesFilter.tag === name) chip.classList.add('active');
@@ -1724,7 +1720,7 @@
     const chips = [];
     if (notesFilter.tag) {
       chips.push({
-        label: '#' + notesFilter.tag,
+        label: notesFilter.tag,
         clear: () => {
           notesFilter.tag = '';
         }
@@ -1982,7 +1978,8 @@
         note.collectionIds.forEach((cid) => {
           const c = colMap.get(cid);
           if (!c) return;
-          const b = el('button', 'note-col-badge', c.name);
+          const b = el('button', 'note-col-badge');
+          b.append(Icons.el('collection', 11), document.createTextNode(c.name));
           b.type = 'button';
           b.onclick = () => {
             notesFilter.view = 'collection';
@@ -1994,7 +1991,7 @@
         });
 
         note.tags.forEach((t) => {
-          const tb = el('button', 'note-tag-badge', '#' + t);
+          const tb = el('button', 'note-tag-badge', t);
           tb.type = 'button';
           tb.onclick = () => {
             notesFilter.tag = notesFilter.tag === t ? '' : t;

@@ -4533,6 +4533,50 @@ aside .icon-action-btn:hover {
   gap: 5px;
 }
 
+/* 7. Quiet Aligned "+ New collection" Row & Hash-Free Editorial Tags */
+aside .side-link.side-new-col {
+  color: var(--muted-2);
+  margin-top: 2px;
+}
+
+aside .side-link.side-new-col .nav-ico {
+  color: var(--muted-2);
+}
+
+aside .side-link.side-new-col:hover {
+  color: var(--ink);
+  background: var(--fill-hover);
+}
+
+aside .side-link.side-new-col:hover .nav-ico {
+  color: var(--ink);
+}
+
+.note-meta-left .note-col-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 5px;
+}
+
+.note-meta-left .note-col-badge .icon {
+  color: var(--muted-2);
+}
+
+.note-meta-left .note-tag-badge {
+  padding: 2px 5px;
+  border-radius: 5px;
+  color: var(--muted-2);
+  transition: background 0.12s, color 0.12s;
+}
+
+.note-meta-left .note-tag-badge:hover {
+  background: var(--fill-hover);
+  color: var(--ink);
+}
+
+
 
 
 
