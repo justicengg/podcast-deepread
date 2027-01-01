@@ -120,3 +120,7 @@ The [podcast-deep-reader skill](skills/podcast-deep-reader/SKILL.md) covers auth
 `Podcast URL or local audio → Whisper → timestamped English → bilingual translation → person/topic library → Podcast DeepRead`
 
 The CLI handles acquisition, transcription, grouping and export. An AI agent or translation model supplies the complete Chinese translations. The reader imports the entire local library while preserving existing notes and reading progress in SQLite. No private media or transcripts are committed.
+
+## Codex desktop plugin
+
+Package the existing reader and transcription workflow for local Codex installation. See [plugin setup and release instructions](docs/plugin-release.md).

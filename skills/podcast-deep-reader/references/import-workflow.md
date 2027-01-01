@@ -1,6 +1,12 @@
 # From a podcast link to the reader
 
-## Install
+## Desktop plugin installation
+
+When installed as a Codex plugin, the reader is bundled. From the installed skill directory, run `python3 scripts/reader.py status`. For an existing library, configure the existing reader checkout, library, data directory and port explicitly. For a fresh installation use the default paths, or select an isolated directory using `--home PATH` before the command.
+
+After exporting the bilingual transcript, run `python3 scripts/reader.py import` and `python3 scripts/reader.py start`. The start command runs the local server in the foreground; keep that process running and open the URL reported by status. For dependency setup use a dedicated virtual environment and reuse an available local Whisper model. A direct authorized audio enclosure URL is also supported.
+
+## Standalone repository install
 
 Clone Podcast DeepRead. Install Python 3.10+, FFmpeg (including ffprobe) and yt-dlp. On macOS, FFmpeg can be installed with Homebrew.
 

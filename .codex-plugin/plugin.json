@@ -1,0 +1,32 @@
+{
+  "name": "podcast-deepread",
+  "version": "0.1.3",
+  "description": "Turn authorized podcast audio into timestamped bilingual transcripts and a private local reading library.",
+  "license": "MIT",
+  "repository": "https://github.com/justicengg/podcast-deepread",
+  "skills": "./skills/",
+  "requires_local_executor": true,
+  "interface": {
+    "displayName": "Podcast DeepRead",
+    "shortDescription": "Bilingual podcast reading",
+    "longDescription": "Transcribe authorized podcast audio locally, translate timestamped passages, and organize a bilingual research library with notes and original-audio playback. Requires a desktop execution environment and local transcription dependencies.",
+    "developerName": "Podcast DeepRead",
+    "category": "Productivity",
+    "capabilities": [
+      "Transcribe podcasts",
+      "Create bilingual transcripts",
+      "Import into a local reader"
+    ],
+    "websiteURL": "https://github.com/justicengg/podcast-deepread",
+    "supportURL": "https://github.com/justicengg/podcast-deepread/issues",
+    "defaultPrompt": [
+      "Transcribe an authorized podcast and import a bilingual transcript into my reader."
+    ],
+    "logo": "./assets/plugin-icon.svg",
+    "composerIcon": "./assets/plugin-icon.svg"
+  },
+  "author": {
+    "name": "Podcast DeepRead contributors",
+    "url": "https://github.com/justicengg/podcast-deepread"
+  }
+}

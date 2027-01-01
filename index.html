@@ -180,6 +180,9 @@
     <div id="searchBox" hidden>
       <span class="search-inline-ico" data-icon="search" data-size="15"></span>
       <input id="query" placeholder="Search current episode…" type="search">
+      <button id="episodeSearchClear" class="search-clear-btn" type="button" aria-label="Clear search" hidden>
+        <span data-icon="close" data-size="11"></span>
+      </button>
       <span id="matches"></span>
       <button id="prevMatch" class="tool-icon-btn" aria-label="Previous match">
         <span data-icon="chevronUp" data-size="15"></span>
@@ -275,27 +278,32 @@
   </main>
 
   <footer id="audioPlayerBar" class="player">
-    <input id="seek" class="scrubber-top" type="range" min="0" value="0" step="0.1" aria-label="Playback position">
     <div class="player-row">
       <div class="player-left">
-        <button id="play" class="play-btn" aria-label="Play">
-          <span data-icon="play" data-size="12"></span>
-        </button>
         <button id="back" class="transport-btn" aria-label="Back 15 seconds" title="Back 15s">
           <span data-icon="back15" data-size="16"></span>
+        </button>
+        <button id="play" class="play-btn" aria-label="Play">
+          <span data-icon="play" data-size="16"></span>
         </button>
         <button id="forward" class="transport-btn" aria-label="Forward 15 seconds" title="Forward 15s">
           <span data-icon="forward15" data-size="16"></span>
         </button>
         <span id="playing" class="player-title"></span>
       </div>
+      <div class="player-timeline">
+        <span id="elapsed" class="player-time">00:00</span>
+        <input id="seek" class="scrubber-top" type="range" min="0" value="0" step="0.1" aria-label="Playback position">
+        <span id="duration" class="player-time">00:00</span>
+      </div>
       <div class="player-right">
-        <span class="player-time">
-          <span id="elapsed">00:00</span>
-          <span class="time-sep">/</span>
-          <span id="duration">00:00</span>
-        </span>
-        <button id="speedBtn" class="player-text-btn" type="button" title="Click to change playback speed">1.0×</button>
+        <div class="dd-wrap player-speed">
+          <button id="speedBtn" class="dd-trigger" type="button" aria-haspopup="listbox" aria-expanded="false" aria-controls="speedMenu" aria-label="Playback speed">
+            <span id="speedLabel" class="dd-val">1.0×</span>
+            <span class="dd-chev" data-icon="chevronDown" data-size="12"></span>
+          </button>
+          <div id="speedMenu" class="pop-menu pop-menu-sm" role="listbox" aria-label="Playback speed" hidden></div>
+        </div>
         <button id="followBtn" class="player-text-btn" type="button" aria-pressed="false" title="Follow playing paragraph">Follow</button>
       </div>
     </div>

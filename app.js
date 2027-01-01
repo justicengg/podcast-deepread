@@ -1049,6 +1049,7 @@
       $('duration').textContent = fmt(ep.duration);
       $('elapsed').textContent = '00:00';
       $('seek').value = 0;
+      updateSeekProgress();
       return false;
     }
 
@@ -1060,6 +1061,7 @@
       $('duration').textContent = fmt(ep.duration);
       $('elapsed').textContent = '00:00';
       $('seek').value = 0;
+      updateSeekProgress();
     }
     return true;
   }
@@ -1229,8 +1231,6 @@
   });
 
   // ---------------- Audio Player Events ----------------
-  const SPEEDS = [1, 1.25, 1.5, 2, 0.75];
-  let speedIdx = 0;
   let followAudio = false;
 
   function updateActiveSegment() {
@@ -1262,21 +1262,29 @@
     }
   }
 
+  function updateSeekProgress() {
+    const seek = $('seek');
+    const percent = Number(seek.max) > 0 ? Number(seek.value) / Number(seek.max) * 100 : 0;
+    seek.style.setProperty('--played', Math.max(0, Math.min(100, percent)) + '%');
+  }
+
   audio.addEventListener('timeupdate', () => {
     $('seek').value = audio.currentTime;
+    updateSeekProgress();
     $('elapsed').textContent = fmt(audio.currentTime);
     updateActiveSegment();
   });
   audio.addEventListener('loadedmetadata', () => {
     $('seek').max = audio.duration;
+    updateSeekProgress();
     $('duration').textContent = fmt(audio.duration);
   });
   audio.addEventListener('play', () => {
-    $('play').innerHTML = Icons.svg('pause', 12);
+    $('play').innerHTML = Icons.svg('pause', 16);
     $('play').setAttribute('aria-label', 'Pause');
   });
   audio.addEventListener('pause', () => {
-    $('play').innerHTML = Icons.svg('play', 12);
+    $('play').innerHTML = Icons.svg('play', 16);
     $('play').setAttribute('aria-label', 'Play');
   });
   $('play').onclick = () => (audio.paused ? audio.play().catch(console.error) : audio.pause());
@@ -1285,15 +1293,10 @@
     const ep = episodes[playingEpisodeIdx >= 0 ? playingEpisodeIdx : currentEpisodeIdx];
     audio.currentTime = Math.min(audio.duration || (ep ? ep.duration : 0), audio.currentTime + 15);
   };
-  $('seek').oninput = () => (audio.currentTime = Number($('seek').value));
-  if ($('speedBtn')) {
-    $('speedBtn').onclick = () => {
-      speedIdx = (speedIdx + 1) % SPEEDS.length;
-      const rate = SPEEDS[speedIdx];
-      audio.playbackRate = rate;
-      $('speedBtn').textContent = rate.toFixed(rate % 1 === 0 ? 1 : rate === 1.5 ? 1 : 2) + '×';
-    };
-  }
+  $('seek').oninput = () => {
+    updateSeekProgress();
+    audio.currentTime = Number($('seek').value);
+  };
   if ($('followBtn')) {
     $('followBtn').onclick = () => {
       followAudio = !followAudio;
@@ -1305,6 +1308,7 @@
   // ---------------- In-episode Search ----------------
   function runEpisodeSearch() {
     const q = $('query').value.trim().toLowerCase();
+    $('episodeSearchClear').hidden = !$('query').value;
     searchMatches = [];
     document.querySelectorAll('#reading .segment').forEach((s) => {
       const found = q && s.textContent.toLowerCase().includes(q);
@@ -1329,6 +1333,11 @@
     runEpisodeSearch();
   };
   $('query').oninput = runEpisodeSearch;
+  $('episodeSearchClear').onclick = () => {
+    $('query').value = '';
+    runEpisodeSearch();
+    $('query').focus();
+  };
   $('prevMatch').onclick = () => jumpSearchMatch(-1);
   $('nextMatch').onclick = () => jumpSearchMatch(1);
 
@@ -1609,11 +1618,11 @@
   ];
 
   function closeAllDropdowns() {
-    ['epFilterMenu', 'sortMenu'].forEach((id) => {
+    ['epFilterMenu', 'sortMenu', 'speedMenu'].forEach((id) => {
       const m = $(id);
       if (m) m.hidden = true;
     });
-    ['epFilterTrigger', 'sortTrigger'].forEach((id) => {
+    ['epFilterTrigger', 'sortTrigger', 'speedBtn'].forEach((id) => {
       const t = $(id);
       if (t) t.setAttribute('aria-expanded', 'false');
     });
@@ -1631,8 +1640,10 @@
     btn.append(txt, check);
     btn.onclick = (ev) => {
       ev.stopPropagation();
+      const trigger = btn.closest('.dd-wrap')?.querySelector('.dd-trigger');
       closeAllDropdowns();
       onPick(value);
+      trigger?.focus();
     };
     return btn;
   }
@@ -2133,8 +2144,47 @@
       document.querySelectorAll('.note-more-menu').forEach((m) => (m.hidden = true));
       menu.hidden = !willOpen;
       trigger.setAttribute('aria-expanded', String(willOpen));
+      if (willOpen && ev.detail === 0) {
+        (menu.querySelector('[aria-selected="true"]') || menu.querySelector('.pop-item'))?.focus();
+      }
     };
+    trigger.addEventListener('keydown', (ev) => {
+      if (ev.key !== 'ArrowDown' && ev.key !== 'ArrowUp') return;
+      ev.preventDefault();
+      if (menu.hidden) trigger.click();
+      (menu.querySelector('[aria-selected="true"]') || menu.querySelector('.pop-item'))?.focus();
+    });
+    menu.addEventListener('keydown', (ev) => {
+      const items = Array.from(menu.querySelectorAll('.pop-item'));
+      const index = items.indexOf(document.activeElement);
+      if (ev.key === 'Escape') {
+        ev.preventDefault();
+        closeAllDropdowns();
+        trigger.focus();
+        return;
+      }
+      if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(ev.key)) return;
+      ev.preventDefault();
+      const next = ev.key === 'Home' ? 0 : ev.key === 'End' ? items.length - 1 :
+        (index + (ev.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length;
+      items[next]?.focus();
+    });
   }
+  function renderSpeedDropdown() {
+    const speeds = [0.75, 1, 1.25, 1.5, 2];
+    const formatRate = (rate) => (Number.isInteger(rate) ? rate.toFixed(1) : String(rate)) + '×';
+    $('speedLabel').textContent = formatRate(audio.playbackRate);
+    $('speedMenu').replaceChildren(...speeds.map((rate) =>
+      makeDropdownItem(formatRate(rate), rate, rate === audio.playbackRate, (value) => {
+        audio.playbackRate = value;
+        renderSpeedDropdown();
+      })
+    ));
+  }
+
+  renderSpeedDropdown();
+  audio.addEventListener('ratechange', renderSpeedDropdown);
+  bindPopoverDropdown('speedBtn', 'speedMenu');
   bindPopoverDropdown('epFilterTrigger', 'epFilterMenu');
   bindPopoverDropdown('sortTrigger', 'sortMenu');
   document.addEventListener('click', (ev) => {
