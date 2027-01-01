@@ -4,6 +4,40 @@ A local-first, bilingual podcast reader and deep-reading note system for sustain
 
 Read long-form interviews in parallel English and Chinese, listen at any timestamp, and collect your own ideas in a searchable, locally backed-up research notebook.
 
+## Install in Codex Desktop
+
+Install directly from this public GitHub marketplace with a single command (requires a recent Codex CLI):
+
+```sh
+codex plugin marketplace add justicengg/podcast-deepread && codex plugin add podcast-deepread@deepread
+```
+
+Open a new **local** Codex conversation. In the Plugins directory, select the **Podcast DeepRead** marketplace if needed, and mention the **Podcast DeepRead** plugin.
+
+Example request:
+
+> Use Podcast DeepRead to transcribe this authorized podcast link, translate the full transcript into Simplified Chinese, preserve timestamps, import it by speaker/topic, and open my local reader.
+
+The plugin guides setup of Python 3.10+, FFmpeg, yt-dlp and a local Whisper environment (MLX on Apple Silicon, faster-whisper on other supported systems). The agent generates the bilingual translation. The first transcription may download model weights; subsequent runs can reuse a local model. The reader, library and SQLite data persist under your Documents folder by default. Existing installations can point the plugin to their original library, reader, database and port.
+
+Verify installation or update when new releases are available:
+
+```sh
+codex plugin list --marketplace deepread
+codex plugin marketplace upgrade deepread
+codex plugin add podcast-deepread@deepread
+```
+
+This is a self-distributed GitHub marketplace for local Codex execution. See [plugin setup and release instructions](docs/plugin-release.md) for troubleshooting and packaging; the standalone reader instructions below remain available.
+
+### 中文安装与使用
+
+复制上面的一键安装命令，安装后开启一个新的本地 Codex 会话，选择 Podcast DeepRead 插件并发送有权处理的播客链接，例如：
+
+> 使用 Podcast DeepRead 获取这期播客的音频，完整转录并翻译成中英文对照稿，保留时间戳，按人物分类导入阅读器并打开。
+
+首次运行会按照现有环境配置本地转录工具。已有阅读库的用户可指定原来的目录及端口，避免创建重复库。音频、转录和笔记保存在本地。
+
 ## Product preview
 
 ### Bilingual reading
@@ -120,7 +154,3 @@ The [podcast-deep-reader skill](skills/podcast-deep-reader/SKILL.md) covers auth
 `Podcast URL or local audio → Whisper → timestamped English → bilingual translation → person/topic library → Podcast DeepRead`
 
 The CLI handles acquisition, transcription, grouping and export. An AI agent or translation model supplies the complete Chinese translations. The reader imports the entire local library while preserving existing notes and reading progress in SQLite. No private media or transcripts are committed.
-
-## Codex desktop plugin
-
-Package the existing reader and transcription workflow for local Codex installation. See [plugin setup and release instructions](docs/plugin-release.md).

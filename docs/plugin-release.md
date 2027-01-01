@@ -2,7 +2,18 @@
 
 The plugin bundles the existing reader and podcast transcription skill. It runs on the desktop with Python 3.10+, FFmpeg, yt-dlp and either MLX Whisper (Apple Silicon) or faster-whisper. The agent translates the timestamped reading groups. The reader stores the library and SQLite database locally.
 
-## Build and install
+## Install from GitHub
+
+```sh
+codex plugin marketplace add justicengg/podcast-deepread && codex plugin add podcast-deepread@deepread
+codex plugin list --marketplace deepread --json
+```
+
+The repository contains the marketplace catalog at `.agents/plugins/marketplace.json` and the plugin manifest at `.codex-plugin/plugin.json`. The catalog resolves the checked-out repository root as the plugin, so the reader and skill are installed together. The reader copies its public runtime files into a persistent user directory on first use.
+
+When a release changes, refresh the marketplace using `codex plugin marketplace upgrade deepread` and reinstall using `codex plugin add podcast-deepread@deepread`. Open a new local conversation to load the updated skill. Existing note data and reader configuration persist independently of the installed plugin cache.
+
+## Build and install an isolated ZIP package
 
 From the repository root:
 
